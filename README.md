@@ -72,6 +72,8 @@ Cohere2MoE supports parallel attention and FFN branches with split or fused rout
 
 Flint supports independent per-layer sliding attention and rotary masks, attention sinks, Q/K RMS normalization, dense leading layers and routed plus shared experts. Tests use synthetic F32 tensors and binary masks. Real checkpoint parity remains open.
 
+For vLLM Decision2, call `model.decision_scores(&ids, 4, &[1, 3], false)?` on a single sequence of at least five tokens. Here the question ends at index 4 and the two answers end at indices 1 and 3. Indices are zero-based and inclusive. The return value contains raw scores in option order. Empty, duplicate or out-of-range option ends and overlaps with the question endpoint return errors. Token generation and batched span pooling are unsupported for this architecture.
+
 Run `python3 xtask/audit.py ../llama.cpp-1.2.0` to compare MAP.md with a fresh inventory and cross-check builder names against the forward fixture lists. The audit checks registration. Run the tests separately to execute the models.
 
 ModelParams::vocab_only allows inspection of token arrays without a graph. The BERT fixture exercises exact byte lookup and lossless saving. The loader retains the input bytes and materializes supported weights in F32. TinyModel recomputes each prefix. The incremental decoder supports grouped-query attention. Select online softmax with the flash flag.
@@ -118,7 +120,7 @@ Open a file with `ModelParams { vocab_only: true, ..Default::default() }`. This 
 - `model.hparams()?` returns the typed GGUF fields in the architecture namespace, including unrecognized keys. `model.gguf()?` exposes every namespace. `model.save(writer)?` preserves the original file.
 - `model.arch().layout()` exposes direct metadata and tensor declarations from the supplied source. The key prefix `%s` stands for the GGUF architecture name. Tensor placeholders `{i}` and `{expert}` denote indices.
 - `model.validate_layout()?` checks common fields, expert routing limits, architecture-specific declarations and required weights. The 15 dense and eight BERT-family validators check dimensions. Other architectures use static checks. Conditional weights, alternate representations and dimensions for those architectures still need verification alongside their graphs. Passing this check does not imply that a production checkpoint can run.
-- `model.arch().check_graph()` resolves the same builder as normal loading. 116 architectures have a CPU builder. The remaining 72 recognized variants return `Error::Arch` with the missing graph name. The file loader wraps this in `std::io::Error` for compatibility. `Arch::UNKNOWN` is separate from the 188 names.
+- `model.arch().check_graph()` resolves the same builder as normal loading. 117 architectures have a CPU builder. The remaining 71 recognized variants return `Error::Arch` with the missing graph name. The file loader wraps this in `std::io::Error` for compatibility. `Arch::UNKNOWN` is separate from the 188 names.
 
 The catalog has model-specific declarations for 186 architectures. CLIP is a quantization-only placeholder in the upstream model factory. GPTJ has an enum name and no factory entry in this release. Neither supplies a tensor layout here. KOLIBRI1 shares BIENENELFE1's loader in the supplied release.
 

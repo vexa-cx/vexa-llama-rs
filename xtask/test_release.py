@@ -11,17 +11,25 @@ import release
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_tag_cannot_bump_workspace(self):
+        files = [release.Path(name) for name in ("Cargo.toml", "Cargo.lock")]
+        original = [path.read_bytes() for path in files]
+        current = release.tomllib.loads(files[0].read_text())["workspace"]["package"]["version"]
+        with self.assertRaisesRegex(SystemExit, "Release tag mismatch"):
+            release.prepare("0.0.1" if current == "0.0.0" else "0.0.0")
+        self.assertEqual(original, [path.read_bytes() for path in files])
+
     def test_tags(self):
-        for tag in ["v0.1.0", "0.1.0", "v1.2.3-rc.1"]:
+        for tag in ["v0.0.0", "0.0.0", "v1.2.3-rc.1"]:
             self.assertEqual(release.version(tag), tag.removeprefix("v"))
-        for tag in ["main", "v1", "release/1.0.0", "v0.1.0\n", "v0.1.0;echo"]:
+        for tag in ["main", "v1", "release/1.0.0", "v0.0.0\n", "v0.0.0;echo"]:
             with self.assertRaises(SystemExit):
                 release.version(tag)
 
     @patch.dict(os.environ, {"CARGO_REGISTRY_TOKEN": ""})
     def test_missing_secret(self):
         with self.assertRaisesRegex(SystemExit, "CARGO_REGISTRY_TOKEN"):
-            release.publish("0.1.0")
+            release.publish("0.0.0")
 
     @patch.dict(os.environ, {"CARGO_REGISTRY_TOKEN": "dummy"})
     @patch("release.subprocess.run")

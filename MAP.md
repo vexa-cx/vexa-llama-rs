@@ -2213,7 +2213,7 @@
 | `src/models/t5encoder.cpp` | `llama` | todo |
 | `src/models/talkie.cpp` | `llama` | todo |
 | `src/models/tiny-voca.cpp` | `llama` | todo |
-| `src/models/vllm-decision2.cpp` | `llama` | todo |
+| `src/models/vllm-decision2.cpp` | `llama` | partial — decision_head, decision_closed_form |
 | `src/models/wavtokenizer-dec.cpp` | `llama` | todo |
 | `src/models/xing4-0.cpp` | `llama` | todo |
 | `src/models/xverse.cpp` | `llama` | partial — grouped_query_forward |

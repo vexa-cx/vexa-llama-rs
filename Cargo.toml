@@ -3,12 +3,12 @@ members = ["crates/*", "xtask"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.0.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
 
 [workspace.dependencies]
-ggml = { package = "vexa-ggml", version = "=0.1.0", path = "crates/ggml" }
-ggml-cpu = { package = "vexa-ggml-cpu", version = "=0.1.0", path = "crates/ggml-cpu" }
-gguf = { package = "vexa-gguf", version = "=0.1.0", path = "crates/gguf" }
+ggml = { package = "vexa-ggml", version = "=0.0.0", path = "crates/ggml" }
+ggml-cpu = { package = "vexa-ggml-cpu", version = "=0.0.0", path = "crates/ggml-cpu" }
+gguf = { package = "vexa-gguf", version = "=0.0.0", path = "crates/gguf" }

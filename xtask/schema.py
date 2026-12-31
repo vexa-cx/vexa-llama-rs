@@ -239,6 +239,7 @@ for variant in arch:
         'STARCODER',
         'STARCODER2',
         'STEP35',
+        'VLLM_DECISION2',
         'XVERSE'
     } else (
         f'Err(Error::Arch("graph not ported: {variant}".into()))')

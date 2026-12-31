@@ -13,20 +13,16 @@ ORDER = ("vexa-ggml", "vexa-ggml-cpu", "vexa-gguf", "vexa-llama-rs")
 def version(tag):
     value = tag.removeprefix("v")
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", value):
-        raise SystemExit("Expected a release tag such as v0.1.0 or v0.2.0-rc.1")
+        raise SystemExit("Expected a release tag such as v0.0.0 or v0.2.0-rc.1")
     return value
 
 
 def prepare(value):
-    path = Path("Cargo.toml")
-    text = path.read_text()
-    old = tomllib.loads(text)["workspace"]["package"]["version"]
-    text = text.replace(f'version = "{old}"', f'version = "{value}"', 1)
-    text = text.replace(f'version = "={old}"', f'version = "={value}"')
-    path.write_text(text)
-    # Cargo validates SemVer and updates only the exported copy of Cargo.lock.
+    current = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
+    if current != value:
+        raise SystemExit(f"Release tag mismatch: expected v{current}, got v{value}")
     data = json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--offline", "--format-version", "1"]))
+        ["cargo", "metadata", "--locked", "--offline", "--format-version", "1"]))
     members = {p["name"]: p for p in data["packages"] if p["id"] in data["workspace_members"]}
     if {n for n, p in members.items() if p["publish"] != []} != set(ORDER):
         raise SystemExit("Review the release list after changing package visibility")

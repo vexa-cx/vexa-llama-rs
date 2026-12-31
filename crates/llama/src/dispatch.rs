@@ -45,7 +45,7 @@ pub(crate) fn builder(arch: Arch) -> Result<Builder, Error> {
         Arch::CLEF => Err(Error::Arch("graph not ported: CLEF".into())),
         Arch::CLEF_OMNI => Err(Error::Arch("graph not ported: CLEF_OMNI".into())),
         Arch::CLEF2 => Err(Error::Arch("graph not ported: CLEF2".into())),
-        Arch::VLLM_DECISION2 => Err(Error::Arch("graph not ported: VLLM_DECISION2".into())),
+        Arch::VLLM_DECISION2 => Ok(CpuGraph::build),
         Arch::QWEN4EXP => Err(Error::Arch("graph not ported: QWEN4EXP".into())),
         Arch::PHI2 => Ok(CpuGraph::build),
         Arch::PHI3 => Ok(CpuGraph::build),

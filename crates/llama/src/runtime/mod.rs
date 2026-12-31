@@ -1,4 +1,5 @@
 //! Incremental scalar CPU decoder.
+mod decision;
 mod delta;
 mod encoder;
 mod gemma4;
@@ -102,6 +103,7 @@ pub(crate) struct CpuGraph {
     per: usize,
     kq_norm: bool,
     cohere_ln: bool,
+    decision_eps: Option<f32>,
     eps: f32,
     used: usize,
 }
@@ -460,6 +462,12 @@ impl CpuGraph {
             _ => return Err(Error::new(ErrorKind::Unsupported, "scaled RoPE")),
         };
         let w = Weights::load(f, threads, arch == Arch::GRANITE_SWITCH)?;
+        let decision_eps = if arch == Arch::VLLM_DECISION2 {
+            decision::validate(&w, d)?;
+            Some(float("attention.layer_norm_epsilon", 1e-5)?)
+        } else {
+            None
+        };
         let router = if arch == Arch::GRANITE_SWITCH {
             let count = int("adapters.count", 0, 0)?;
             let rank = int("adapters.lora_rank", 0, 0)?;
@@ -1493,6 +1501,7 @@ impl CpuGraph {
             deepstack,
             per,
             kq_norm: arch == Arch::LLAMA4 && experts != 128,
+            decision_eps,
             eps,
             cohere_ln,
             used,
@@ -1649,6 +1658,7 @@ impl CpuGraph {
                     | Arch::GEMMA4
                     | Arch::GEMMA3
                     | Arch::QWEN3
+                    | Arch::VLLM_DECISION2
                     | Arch::OPENELM
                     | Arch::LFM2
                     | Arch::LFM2MOE
@@ -2325,6 +2335,20 @@ impl Session<'_> {
         embedding: &[f32],
         pos: usize,
     ) -> Result<(Vec<f32>, Vec<f32>)> {
+        if self.g.decision_eps.is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "use Model::decision_scores",
+            ));
+        }
+        self.forward(token, embedding, pos)
+    }
+    fn forward(
+        &mut self,
+        token: Option<usize>,
+        embedding: &[f32],
+        pos: usize,
+    ) -> Result<(Vec<f32>, Vec<f32>)> {
         let g = self.g;
         if g.is_encoder() {
             return Err(bad("use Context::encode"));
@@ -2547,15 +2571,19 @@ impl Session<'_> {
             },
             x,
         )?;
-        let mut out = g.w.linear(
-            if g.w.has("output.weight") {
-                "output"
-            } else {
-                "token_embd"
-            },
-            &x,
-            None,
-        )?;
+        let mut out = if g.decision_eps.is_some() {
+            Vec::new()
+        } else {
+            g.w.linear(
+                if g.w.has("output.weight") {
+                    "output"
+                } else {
+                    "token_embd"
+                },
+                &x,
+                None,
+            )?
+        };
         if g.logit_scale != 1. {
             for v in &mut out {
                 *v *= g.logit_scale

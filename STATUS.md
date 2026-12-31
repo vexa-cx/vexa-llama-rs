@@ -2,7 +2,8 @@
 percent: 50
 milestone: 50-graphs-kv
 state: in-progress
-next: Remaining src/models graphs, including vLLM Decision2 and specialized cache paths
+next: Remaining src/models graphs, including Clover MoE and specialized cache paths
+version: 0.0.0 — only change on explicit owner request "bump <version>"
 failing_tests: none
 blocked: none
 updated: 2026-12-31
@@ -43,7 +44,7 @@ updated: 2026-12-31
 - Model::session supports token append, transactional prompt append and truncation. Full retained history is expensive. No bounded cache eviction or device backend yet.
 - incremental_reference checks all 2,048 tiny Llama logits in both attention modes against the independent reference within 1e-4. adapter_matches_merged_projection checks an inline rank-one output adapter. Other architectures still need independent parity vectors and production GGUF validation.
 - Gemma, Gemma 2 and Gemma 3 use embedding scaling and gated GELU. gemma_local_mask tests one-layer locality for Gemma 2 and 3. grouped_query_forward checks bounded final logits on both.
-- 72 dispatch entries still return graph not ported. Milestone 60 remains open. See README for supported subsets.
+- 71 dispatch entries still return graph not ported. Milestone 60 remains open. See README for supported subsets.
 
 - Gemma 4 covers per-layer inputs, shared KV and separate expert projections. Phi-2 and GPT-2 use LayerNorm and GELU. Phi-3 uses combined SwiGLU. DeepSeek-V2 and V3.2 use compressed latent attention. The V3.2 fixture selects two history entries with sparse indexing. These paths cover unscaled text models with separate projection tensors.
 - Added Qwen2-MoE, Grok and DBRX, plus Mamba and Mamba 2 selective scans and Jamba mixed attention and state-space layers. The synthetic Jamba test uses dense FFNs.
@@ -52,10 +53,10 @@ updated: 2026-12-31
 
 - RWKV-6 and RWKV-7 use two previous-token shifts per layer and separate recurrent update equations. Four-layer F32 tests cover both.
 - Eight non-causal encoders pass encoder_layouts with generated F32 inputs, bidirectional attention, sequence isolation and a direct classifier head. Context::process selects encode or decode from the loaded architecture. Pooling::Rank selects the first position and applies the encoder classifier.
-- 116 of 188 architecture names have tested CPU paths. This count includes limited configuration subsets. No milestone credit beyond 50 until the entire graph and cache gate passes.
+- 117 of 188 architecture names have tested CPU paths. This count includes limited configuration subsets. No milestone credit beyond 50 until the entire graph and cache gate passes.
 - Deci, Falcon, GPT-NeoX and MPT now run on four-layer fixtures. Falcon uses the original normalized residual as the FFN input. GPT-NeoX supports parallel and sequential residual paths. MPT applies per-head ALiBi slopes.
 - state_files_and_wrong_model exercises full-context and per-sequence files, continuation after restore, type rejection and model fingerprint mismatch.
-- The inventory audit compares 2,342 source paths and matches all 116 CPU builders with 107 decoder and nine encoder fixtures. Run python3 xtask/audit.py ../llama.cpp-1.2.0 to reproduce it.
+- The inventory audit compares 2,342 source paths and matches all 117 CPU builders with 107 decoders, nine encoders and one scoring head. Run python3 xtask/audit.py ../llama.cpp-1.2.0 to reproduce it.
 - Rechecked the public loader for F32 and Q8_0 in both byte orders. The CPU loader converts 28 big-endian formats. The other nine return an error. Fixed the StarCoder 2 tensor name parser.
 - Added 23 decoder paths listed in README.md and Gemma Embedding. Qwen2-VL covers text only. Gemma Embedding checks that changing a later token changes an earlier embedding. No full-size checkpoint comparison was performed.
 - 101 tests passed in each of dev and release with two test threads. Formatting, strict all-target all-feature Clippy and all four context examples passed.
@@ -124,3 +125,12 @@ updated: 2026-12-31
 - All 24 workspace packages use vexa-prefixed names. Four public libraries are released in dependency order. The 19 placeholders and internal task runner remain private.
 - GitHub release publication uses the crates-io environment and CARGO_REGISTRY_TOKEN. See RELEASING.md for setup and retry behavior.
 - Both profiles passed 136 tests. Release build, strict Clippy, formatting and inventory audit passed. Verified four offline crate archives at 0.1.0 and in a simulated 0.2.0-rc.1 release. Three offline workflow tests passed. No live GitHub run or registry upload was performed. Name availability remains unverified.
+
+## vLLM Decision2
+- Added Model::decision_scores for one sequence, one question and multiple options. The Qwen3 backbone feeds separate LayerNorm projections, scaled dot product and GELU-erf scoring. The API accepts zero-based inclusive endpoints. Invalid endpoints return errors. Multi-sequence and padded span pooling remain open.
+- Synthetic tests cover a closed-form numerical result, reordered options, query selection, online attention, missing bias, invalid endpoints and generation rejection. Real checkpoint parity remains unverified.
+- Passed 138 tests per profile (dev and release), strict all-target all-feature Clippy, formatting and three offline release checks. Audit matched 2,342 source paths, 107 decoders, nine encoders, one scoring head and 71 pending graphs.
+
+## Initial crates.io version
+- All 24 Vexa packages and their internal dependencies are pinned to 0.0.0. The release tag must match the committed version. Automatic version rewriting is disabled.
+- Four offline release tests passed. Cargo packaged and verified the four public libraries at 0.0.0 against a local dependency source. No upload or name reservation was performed.

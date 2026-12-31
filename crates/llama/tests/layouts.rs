@@ -727,6 +727,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 | BAILINGMOE2
                 | OLMO2
                 | QWEN3
+                | VLLM_DECISION2
                 | MELLUM
                 | QWEN3MOE
                 | QWEN3TTS
@@ -927,6 +928,18 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 }
             }
         }
+    }
+    if arch == VLLM_DECISION2 {
+        for role in ["query", "option"] {
+            for param in ["weight", "bias"] {
+                weights.push((format!("decision.{role}_norm.{param}"), vec![16]));
+            }
+        }
+        for name in ["key", "query", "option_mlp", "query_mlp"] {
+            weights.push((format!("decision.{name}.weight"), vec![16, 7]));
+        }
+        weights.push(("decision.option_mlp.bias".into(), vec![7]));
+        weights.push(("decision.scorer_out.weight".into(), vec![7, 1]));
     }
     let mut seed = 421u32;
     let data: Vec<Vec<u8>> = weights
@@ -2673,5 +2686,80 @@ fn flint_independent_masks() -> Result<()> {
         assert!(run(key, vec![2; 4], "-").is_err());
     }
     assert!(run("", vec![], "blk.0.attn_sinks.weight").is_err());
+    Ok(())
+}
+
+#[test]
+fn decision_head() -> Result<()> {
+    let build = |omit| {
+        reload_fixture(
+            VLLM_DECISION2,
+            4,
+            vec![("attention.layer_norm_epsilon", Value::F32(1e-5))],
+            omit,
+        )
+    };
+    let m = build("-")?;
+    let ids = [2, 3, 7, 9, 11];
+    let scores = m.decision_scores(&ids, 4, &[1, 3], false)?;
+    assert_ne!(scores[0], scores[1]);
+    assert_eq!(
+        m.decision_scores(&ids, 4, &[3, 1], false)?,
+        [scores[1], scores[0]]
+    );
+    for (a, b) in scores
+        .iter()
+        .zip(m.decision_scores(&ids, 4, &[1, 3], true)?)
+    {
+        assert!((a - b).abs() < 1e-4);
+    }
+    assert_ne!(m.decision_scores(&ids, 0, &[1, 3], false)?, scores);
+    for ends in [&[][..], &[4], &[5], &[1, 1]] {
+        assert!(m.decision_scores(&ids, 4, ends, false).is_err());
+    }
+    assert!(m.logits(&ids, false).is_err());
+    assert!(build("decision.option_mlp.bias").is_err());
+    Ok(())
+}
+
+#[test]
+fn decision_closed_form() -> Result<()> {
+    let mut bytes = Vec::new();
+    fixture(
+        VLLM_DECISION2,
+        2,
+        vec![("attention.layer_norm_epsilon", Value::F32(1e-5))],
+        "-",
+    )?
+    .save(&mut bytes)?;
+    let mut file = gguf::Model::parse(&bytes)?;
+    // Constant LayerNorm offsets make both projections independent of the backbone.
+    // Every projected coordinate is one, with GELU(1) from the option MLP bias.
+    let tensors: Vec<_> = file
+        .tensors
+        .iter()
+        .map(|t| {
+            let value: f32 = match t.name {
+                "decision.option_norm.bias"
+                | "decision.query_norm.bias"
+                | "decision.option_mlp.bias"
+                | "decision.scorer_out.weight" => 1.,
+                "decision.key.weight" | "decision.query.weight" => 1. / 16.,
+                _ => 0.,
+            };
+            value.to_le_bytes().repeat(t.data.len() / 4)
+        })
+        .collect();
+    for (t, buf) in file.tensors.iter_mut().zip(&tensors) {
+        if t.name.starts_with("decision.") {
+            t.data = buf;
+        }
+    }
+    let model = Model::load_from_reader(file.encode()?.as_slice(), Default::default())?;
+    let scores = model.decision_scores(&[2, 3, 7], 0, &[1, 2], false)?;
+    let expected = 7f32.sqrt() + 7. * 0.8413447;
+    for score in scores {
+        assert!((score - expected).abs() < 1e-5);
+    }
     Ok(())
 }
