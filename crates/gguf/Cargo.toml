@@ -1,0 +1,13 @@
+[package]
+name = "vexa-gguf"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = ["crates-io"]
+description = "GGUF model parsing and serialization for Vexa inference"
+include = ["src/**", "Cargo.toml", "LICENSE"]
+
+[dependencies]
+ggml.workspace = true
+memmap2 = "0.9"

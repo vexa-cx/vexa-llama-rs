@@ -1,0 +1,12 @@
+[package]
+name = "vexa-ggml-cpu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = ["crates-io"]
+description = "CPU tensor operations and quantization for Vexa inference"
+include = ["src/**", "Cargo.toml", "LICENSE"]
+
+[dependencies]
+ggml.workspace = true
