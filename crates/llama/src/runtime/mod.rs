@@ -1,6 +1,8 @@
 //! Incremental scalar CPU decoder.
 mod decision;
 mod delta;
+mod diffusion;
+pub use diffusion::DiffusionSchedule;
 mod encoder;
 mod gemma4;
 mod kda;
@@ -229,6 +231,12 @@ impl CpuGraph {
         } else {
             int("rope.dimension_count", 0, width)?
         };
+        // mirrors: src/models/dream.cpp, llada.cpp and llada-moe.cpp
+        if matches!(arch, Arch::DREAM | Arch::LLADA | Arch::LLADA_MOE)
+            && (rot != width || width.checked_mul(h) != Some(d))
+        {
+            return Err(bad("diffusion head geometry"));
+        }
         if rot == 0
             || rot % 2 != 0
             || rot > width
@@ -327,6 +335,7 @@ impl CpuGraph {
                         | Arch::COMMAND_R
                         | Arch::COHERE2
                         | Arch::JAIS2
+                        | Arch::JAIS
                         | Arch::NEMOTRON
                         | Arch::BLOOM
                         | Arch::STABLELM
@@ -385,6 +394,7 @@ impl CpuGraph {
                     | Arch::MELLUM
                     | Arch::LAGUNA
                     | Arch::QWEN3MOE
+                    | Arch::LLADA_MOE
                     | Arch::QWEN3VLMOE
                     | Arch::CLOVER_MOE
                     | Arch::QWEN35MOE
@@ -518,8 +528,10 @@ impl CpuGraph {
         }
         let gemma = post || arch == Arch::GEMMA;
         let dense = if gemma && !four
-            || matches!(arch, Arch::GEMMA_EMBEDDING | Arch::OLMO2 | Arch::SMOLLM3)
-        {
+            || matches!(
+                arch,
+                Arch::GEMMA_EMBEDDING | Arch::LLAMA_EMBED | Arch::OLMO2 | Arch::SMOLLM3
+            ) {
             crate::model::dense::validate(f, arch, vocab)?
         } else {
             vec![]
@@ -566,7 +578,17 @@ impl CpuGraph {
         } else {
             attn_cap
         };
-        let scale = if grok {
+        // mirrors: src/models/jais.cpp and src/models/llama-embed.cpp
+        if arch == Arch::LLAMA_EMBED
+            && (int("expert_count", 0, 0)? != 0 || int("attention.causal", 0, 0)? != 0)
+        {
+            return Err(bad("expected dense bidirectional Llama Embed"));
+        }
+        let scale = if arch == Arch::JAIS {
+            (width as f32).recip()
+        } else if arch == Arch::LLAMA_EMBED {
+            float("attention.scale", (width as f32).sqrt().recip())?
+        } else if grok {
             float("attention.output_scale", 0.088388346)?
         } else if four {
             1.
@@ -1113,7 +1135,7 @@ impl CpuGraph {
                 let n = if arch == Arch::COHERE2MOE && int("expert_feed_forward_length", i, 0)? == 0
                 {
                     ff
-                } else if arch == Arch::MELLUM {
+                } else if matches!(arch, Arch::MELLUM | Arch::LLADA_MOE) {
                     match int("expert_feed_forward_length", i, 0)? {
                         0 => ff / used,
                         n => n,
@@ -1521,7 +1543,7 @@ impl CpuGraph {
                 || arch == Arch::BAICHUAN && count == 40
             {
                 8.
-            } else if arch == Arch::MPT {
+            } else if matches!(arch, Arch::MPT | Arch::JAIS) {
                 limit("attention.max_alibi_bias")?
             } else {
                 0.
@@ -1625,6 +1647,7 @@ impl CpuGraph {
                     | Arch::COMMAND_R
                     | Arch::COHERE2
                     | Arch::JAIS2
+                    | Arch::JAIS
                     | Arch::NEMOTRON
                     | Arch::BLOOM
                     | Arch::STABLELM
@@ -1681,6 +1704,7 @@ impl CpuGraph {
         if matches!(
             self.arch,
             Arch::GPT2
+                | Arch::JAIS
                 | Arch::JAMBA
                 | Arch::NEMOTRON_H
                 | Arch::NEMOTRON_H_MOE
@@ -1692,7 +1716,9 @@ impl CpuGraph {
         {
             return Ok(());
         }
-        let factors = if matches!(self.arch, Arch::GEMMA4 | Arch::LFM3) && l.window > 0 {
+        let factors = if self.arch == Arch::LLADA
+            || matches!(self.arch, Arch::GEMMA4 | Arch::LFM3) && l.window > 0
+        {
             None
         } else if self.arch == Arch::STEP35 && self.w.has("rope_freqs.weight") {
             Some(
@@ -1730,6 +1756,7 @@ impl CpuGraph {
                     | Arch::LAGUNA
                     | Arch::FLINT
                     | Arch::QWEN3MOE
+                    | Arch::LLADA_MOE
                     | Arch::QWEN3VLMOE
                     | Arch::CLOVER_MOE
                     | Arch::QWEN35MOE
@@ -1747,6 +1774,8 @@ impl CpuGraph {
                     self.arch,
                     Arch::BAILINGMOE
                         | Arch::LLAMA
+                        | Arch::LLAMA_EMBED
+                        | Arch::LLADA
                         | Arch::LLAMA4
                         | Arch::NEO_BERT
                         | Arch::DECI
@@ -2266,7 +2295,7 @@ impl CpuGraph {
         let weight = |i: usize| probs[i];
         let z: f32 = if !matches!(
             self.arch,
-            Arch::QWEN2MOE | Arch::JAMBA | Arch::OLMOE | Arch::DEEPSEEK
+            Arch::QWEN2MOE | Arch::LLADA_MOE | Arch::JAMBA | Arch::OLMOE | Arch::DEEPSEEK
         ) && self.router_normalize
             && self.mla.as_ref().is_none_or(|m| m.normalize)
         {

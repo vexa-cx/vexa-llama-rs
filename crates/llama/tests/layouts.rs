@@ -42,6 +42,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                     | CODESHELL
                     | ORION
                     | JAIS2
+                    | JAIS
                     | NEMOTRON
                     | STABLELM
             ) {
@@ -99,6 +100,9 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         }
     }
     let mut weights = vec![("token_embd.weight".to_owned(), vec![16, 128])];
+    if arch == LLADA_MOE {
+        weights.push(("output.weight".into(), vec![16, 128]));
+    }
     if arch == LFM3 {
         weights.push(("rope_freqs.weight".into(), vec![4]));
     }
@@ -165,6 +169,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             | CODESHELL
             | ORION
             | JAIS2
+            | JAIS
             | NEMOTRON
             | BLOOM
             | STABLELM
@@ -559,7 +564,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         }
         if matches!(
             arch,
-            GPT2 | PHI2 | PHI3 | CHATGLM | GLM4 | GPTNEOX | STARCODER | STARCODER2 | BLOOM
+            JAIS | GPT2 | PHI2 | PHI3 | CHATGLM | GLM4 | GPTNEOX | STARCODER | STARCODER2 | BLOOM
         ) {
             add("attn_norm", &[16]);
             add("attn_qkv", &[16, 32]);
@@ -579,6 +584,9 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 ],
             );
             add("ffn_down", &[40, 16]);
+            if arch == JAIS {
+                add("ffn_gate", &[16, 40]);
+            }
             if arch == GLM4 {
                 add("post_attention_norm", &[16]);
                 add("post_ffw_norm", &[16]);
@@ -595,11 +603,14 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                     ("ffn_norm", 16),
                 ] {
                     if n != "ffn_norm"
-                        || matches!(arch, GPT2 | GPTNEOX | STARCODER | STARCODER2 | BLOOM)
+                        || matches!(arch, JAIS | GPT2 | GPTNEOX | STARCODER | STARCODER2 | BLOOM)
                     {
                         weights.push((format!("blk.{i}.{n}.bias"), vec![size]))
                     }
                 }
+            }
+            if arch == JAIS {
+                weights.push((format!("blk.{i}.ffn_gate.bias"), vec![40]));
             }
             continue;
         }
@@ -730,6 +741,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 | VLLM_DECISION2
                 | MELLUM
                 | QWEN3MOE
+                | LLADA_MOE
                 | QWEN3TTS
                 | QWEN3VL
                 | QWEN3VLMOE
@@ -876,7 +888,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         }
         if matches!(
             arch,
-            OPENAI_MOE | MINIMAX_M2 | SMALLTHINKER | MELLUM | QWEN3MOE | QWEN3VLMOE
+            OPENAI_MOE | MINIMAX_M2 | SMALLTHINKER | MELLUM | LLADA_MOE | QWEN3MOE | QWEN3VLMOE
         ) || arch == LLAMA4 && i % 2 == 1
         {
             if arch == LLAMA4 {
@@ -915,6 +927,9 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         }
         add("ffn_up", &[16, 40]);
         add("ffn_down", &[40, 16]);
+        if arch == PANGU_EMBED {
+            weights.push((format!("blk.{i}.attn_output.bias"), vec![16]));
+        }
         if matches!(arch, ORION | NEMOTRON | JAIS2 | CODESHELL) {
             for (name, size) in [
                 ("attn_norm", 16),
@@ -978,6 +993,7 @@ fn dense_variants() -> Result<()> {
         (GEMMA, "blk.0.ffn_gate.weight"),
         (GEMMA2, "blk.0.post_ffw_norm.weight"),
         (GEMMA3, "blk.0.attn_q_norm.weight"),
+        (LLAMA_EMBED, "blk.0.ffn_gate.weight"),
         (GEMMA_EMBEDDING, "attention.sliding_window"),
         (OLMO, "attention.layer_norm_epsilon"),
         (OLMO2, "blk.0.post_attention_norm.weight"),
@@ -1009,7 +1025,7 @@ fn dense_variants() -> Result<()> {
         assert!(err.to_string().contains(required), "{arch:?} {err}");
         let mut data = vec![];
         model.save(&mut data)?;
-        if arch == GEMMA_EMBEDDING {
+        if matches!(arch, GEMMA_EMBEDDING | LLAMA_EMBED) {
             let m = Model::load_from_reader(data.as_slice(), Default::default())?;
             let mut c = vexa_llama_rs::Context::new(&m, Default::default())?;
             let mut b = vexa_llama_rs::BatchExt::prompt(&[1, 2], 0);
@@ -1084,6 +1100,8 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        JAIS,
+        PANGU_EMBED,
         CLOVER_MOE,
         FLINT,
         COHERE2MOE,
@@ -2812,5 +2830,209 @@ fn clover_schedule() -> Result<()> {
     }
     assert!(run(4, None, 15, true).is_err());
     assert!(run(4, Some(vec![true, false]), 16, true).is_err());
+    Ok(())
+}
+
+#[test]
+fn jais_attention_bias() -> Result<()> {
+    let run = |bias, omit| {
+        reload_fixture(
+            JAIS,
+            3,
+            vec![("attention.max_alibi_bias", Value::F32(bias))],
+            omit,
+        )?
+        .logits(&[1, 2, 3, 4], false)
+    };
+    assert_ne!(run(0., "-")?, run(8., "-")?);
+    assert!(run(-1., "-").is_err());
+    assert!(run(8., "blk.0.ffn_gate.bias").is_err());
+    Ok(())
+}
+
+#[test]
+fn pangu_projection_bias() -> Result<()> {
+    assert!(reload_fixture(PANGU_EMBED, 2, vec![], "blk.0.attn_output.bias").is_err());
+    let mut bytes = vec![];
+    fixture(PANGU_EMBED, 2, vec![], "-")?.save(&mut bytes)?;
+    let run =
+        |data: &[u8]| Model::load_from_reader(data, Default::default())?.logits(&[1, 2, 3], false);
+    let base = run(&bytes)?;
+    let mut file = gguf::Model::parse(&bytes)?;
+    file.tensors
+        .iter_mut()
+        .find(|t| t.name == "blk.0.attn_output.bias")
+        .unwrap()
+        .data = &[0; 64];
+    assert_ne!(base, run(&file.encode()?)?);
+    Ok(())
+}
+
+#[test]
+fn diffusion_forward() -> Result<()> {
+    for arch in [DREAM, LLADA, LLADA_MOE] {
+        let build = |width, omit| {
+            let mut fields = vec![];
+            if arch == LLADA_MOE {
+                fields.extend([
+                    ("expert_count", Value::U32(4)),
+                    ("expert_used_count", Value::U32(2)),
+                ]);
+                if width != 0 {
+                    fields.push(("expert_feed_forward_length", Value::U32(width)));
+                }
+            }
+            reload_fixture(arch, 4, fields, omit)
+        };
+        let m = build(0, "-")?;
+        let ids = [1, 3, 7, 9];
+        let out = m.diffusion_logits(&ids)?;
+        assert_eq!(out.len(), 4);
+        assert!(
+            out.iter()
+                .all(|row| row.len() == 128 && row.iter().all(|v| v.is_finite()))
+        );
+        assert_ne!(out[0], m.diffusion_logits(&[1, 3, 7, 8])?[0]);
+        assert_ne!(out[3], m.diffusion_logits(&[2, 3, 7, 9])?[3]);
+        assert_eq!(out, m.diffusion_logits(&ids)?);
+        assert!(m.logits(&ids, false).is_err());
+        for invalid in [&[][..], &[128], &[0; 129]] {
+            assert!(m.diffusion_logits(invalid).is_err());
+        }
+        if arch == LLADA_MOE {
+            assert_eq!(out, build(20, "-")?.diffusion_logits(&ids)?);
+            assert!(build(19, "-").is_err());
+            assert!(build(20, "blk.0.attn_q_norm.weight").is_err());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn diffusion_rotary_layouts() -> Result<()> {
+    let run = |arch, ids: &[usize]| reload_fixture(arch, 2, vec![], "-")?.diffusion_logits(ids);
+    // Identical weights agree at position zero, then NEOX and adjacent pairs diverge.
+    assert_eq!(run(DREAM, &[1])?, run(LLADA, &[1])?);
+    assert_ne!(run(DREAM, &[1, 2, 3])?, run(LLADA, &[1, 2, 3])?);
+    for arch in [DREAM, LLADA] {
+        assert!(
+            reload_fixture(arch, 2, vec![("rope.dimension_count", Value::U32(4))], "-").is_err()
+        );
+    }
+    let mut bytes = vec![];
+    fixture(LLADA, 2, vec![], "-")?.save(&mut bytes)?;
+    let mut file = gguf::Model::parse(&bytes)?;
+    let factors = 2f32.to_le_bytes().repeat(4);
+    file.tensors.push(Tensor {
+        name: "rope_freqs.weight",
+        dims: vec![4],
+        dtype: 0,
+        data: &factors,
+    });
+    let m = Model::load_from_reader(file.encode()?.as_slice(), Default::default())?;
+    assert_eq!(m.diffusion_logits(&[1, 2, 3])?, run(LLADA, &[1, 2, 3])?);
+    Ok(())
+}
+
+#[test]
+fn iterative_diffusion() -> Result<()> {
+    use vexa_llama_rs::DiffusionSchedule::{Blocks, Timesteps};
+    let mask = 127;
+    let prompt = [1, 3];
+    for arch in [DREAM, LLADA, LLADA_MOE] {
+        let fields = if arch == LLADA_MOE {
+            vec![
+                ("expert_count", Value::U32(4)),
+                ("expert_used_count", Value::U32(2)),
+            ]
+        } else {
+            vec![]
+        };
+        let model = reload_fixture(arch, 2, fields, "-")?;
+        let run = |schedule, scale| model.diffusion_generate(&prompt, mask, 6, 4, schedule, scale);
+        for schedule in [Blocks(3), Timesteps(0.01)] {
+            let ids = run(schedule, 0.5)?;
+            assert_eq!(ids.len(), 6);
+            assert!(ids.iter().all(|&id| id < mask));
+            assert_eq!(ids, run(schedule, 0.5)?);
+        }
+        let top = |row: &[f32]| {
+            row[..mask]
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .unwrap()
+                .0
+        };
+        let mut ids = vec![1, 3, mask, mask, mask];
+        for i in 2..5 {
+            let row = i - usize::from(arch == DREAM);
+            ids[i] = top(&model.diffusion_logits(&ids)?[row]);
+        }
+        assert_eq!(
+            model.diffusion_generate(&prompt, mask, 3, 3, Blocks(1), 0.)?,
+            ids[2..]
+        );
+        let a = model.diffusion_logits(&[1, 3, mask])?;
+        let b = model.diffusion_logits(&[mask; 3])?;
+        let i = 2 - usize::from(arch == DREAM);
+        let guided: Vec<_> = a[i]
+            .iter()
+            .zip(&b[i])
+            .map(|(x, y)| y + 2. * (x - y))
+            .collect();
+        assert_eq!(
+            model.diffusion_generate(&prompt, mask, 1, 1, Blocks(1), 1.)?,
+            [top(&guided)]
+        );
+        for schedule in [
+            Blocks(0),
+            Blocks(4),
+            Blocks(2),
+            Timesteps(f32::NAN),
+            Timesteps(1.),
+        ] {
+            assert!(run(schedule, 0.).is_err());
+        }
+        assert!(run(Blocks(3), -1.).is_err());
+        for (id, count, steps) in [
+            (1, 1, 1),
+            (128, 1, 1),
+            (mask, 0, 1),
+            (mask, 1, 0),
+            (mask, 2, 3),
+            (mask, 127, 1),
+            (mask, usize::MAX, 1),
+        ] {
+            assert!(
+                model
+                    .diffusion_generate(&prompt, id, count, steps, Timesteps(0.), 0.)
+                    .is_err()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn diffusion_shift_override() -> Result<()> {
+    use vexa_llama_rs::DiffusionSchedule::Blocks;
+    let mut bytes = vec![];
+    fixture(LLADA, 2, vec![], "-")?.save(&mut bytes)?;
+    let mut file = gguf::Model::parse(&bytes)?;
+    file.metadata
+        .push(("diffusion.shift_logits", Value::Bool(true)));
+    let model = Model::load_from_reader(file.encode()?.as_slice(), Default::default())?;
+    let logits = model.diffusion_logits(&[1, 3, 127])?;
+    let best = logits[1][..127]
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .unwrap()
+        .0;
+    assert_eq!(
+        model.diffusion_generate(&[1, 3], 127, 1, 1, Blocks(1), 0.)?,
+        [best]
+    );
     Ok(())
 }

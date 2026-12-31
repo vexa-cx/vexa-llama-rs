@@ -36,8 +36,9 @@ The [tiny model](tests/fixtures/tiny.gguf) has synthetic weights. Its repeatable
 | :--- | :--- | :--- |
 | [GGUF](crates/gguf) | **v2 and v3** | Read and write metadata, validate tensor layouts and access tensor bytes. |
 | [Tokenization](crates/llama/src/tokenizer) | **Selected vocabularies** | Encode and decode BPE, SentencePiece, WordPiece, UGM, RWKV and PLaMo 2/3 text. |
-| [Generation](crates/llama/tests/layouts.rs) | **108 decoder layouts** | Compute logits, decode incrementally, reuse cached tokens and replay a branch. |
-| [Embeddings](crates/llama/tests/encoders.rs) | **9 encoder layouts** | Encode complete sequences, pool vectors and compare cosine similarity. |
+| [Generation](crates/llama/tests/layouts.rs) | **110 decoder layouts** | Compute logits, decode incrementally, reuse cached tokens and replay a branch. |
+| [Embeddings](crates/llama/tests/encoders.rs) | **10 encoder layouts** | Encode complete sequences, pool vectors and compare cosine similarity. |
+| [Diffusion](crates/llama/src/runtime/diffusion.rs) | **3 layouts** | Score all positions or generate a fixed-length continuation with greedy denoising. |
 | [Option scoring](crates/llama/src/runtime/decision.rs) | **Decision2** | Score multiple answers to one question in a single sequence. |
 | [Batching](crates/llama/examples/batched.rs) | **CPU** | Process independent prompts together and select outputs by sequence. |
 | [Quantization](crates/ggml-cpu/src/quant) | **37 storage types** | Encode and decode rows and compute scalar dot products. |
@@ -45,7 +46,7 @@ The [tiny model](tests/fixtures/tiny.gguf) has synthetic weights. Its repeatable
 | Image and audio input | **Unavailable** | Multimodal model names below cover selected text paths only. |
 
 > [!NOTE]
-> Vexa is an in-progress Rust port of llama.cpp 1.2.0. Small test models exercise **118 of 188** recognized architecture names. A passing layout test covers a specific configuration. Check your model’s tokenizer, tensor shapes and quantization before relying on its output.
+> Vexa is an in-progress Rust port of llama.cpp 1.2.0. Small test models exercise **124 of 188** recognized architecture names. A passing layout test covers a specific configuration. Check your model’s tokenizer, tensor shapes and quantization before relying on its output.
 
 ## Examples
 
@@ -80,6 +81,24 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
+### Generate a continuation with Dream or LLaDA
+
+The [denoise example](crates/llama/examples/denoise.rs) takes a GGUF path, the mask token ID, the number of new tokens, the step count and the prompt IDs. Here the model fills eight positions over four steps, starting from prompt IDs `1 3`. Replace `127` with your model’s mask ID and use prompt IDs from its tokenizer.
+
+```sh
+cargo run --offline -p vexa-llama-rs --example denoise -- ./llada.gguf 127 8 4 1 3
+```
+
+The example prints only the generated IDs. For blockwise generation and prompt guidance, see the [diffusion reference](REFERENCE.md#diffusion-generation).
+
+### Score one masked position
+
+The [diffusion example](crates/llama/examples/diffusion.rs) accepts a Dream, LLaDA or LLaDA-MoE GGUF path, a zero-based position and a sequence of token IDs. Replace the sample IDs with your tokenized input, including your model’s mask ID at the selected position. This example scores the second token in one pass.
+
+```sh
+cargo run --offline -p vexa-llama-rs --example diffusion -- ./llada.gguf 1 1 2 3
+```
+
 ### Run the bundled demos
 
 | Example | Command | Result on the tiny model |
@@ -94,7 +113,7 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 
 <!-- layouts -->
 <details>
-<summary><strong>CPU decoders</strong> · 108</summary>
+<summary><strong>CPU decoders</strong> · 110</summary>
 
 | Initial | GGUF architecture names |
 | :---: | :--- |
@@ -107,13 +126,13 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 | **G** | `gemma` · `gemma2` · `gemma3` · `gemma4` · `glm-dsa` · `glm4` · `glm4moe` · `gpt-oss` · `gpt2` · `gptneox` · `granite` · `granite_swa` · `granitehybrid` · `granitemoe` · `graniteswitch` · `grok` |
 | **H** | `hunyuan-dense` · `hunyuan-moe` |
 | **I** | `internlm2` |
-| **J** | `jais2` · `jamba` |
+| **J** | `jais` · `jais2` · `jamba` |
 | **K** | `kimi-linear` |
 | **L** | `laguna` · `lfm2` · `lfm2moe` · `lfm3` · `llama` · `llama4` |
 | **M** | `mamba` · `mamba2` · `mellum` · `mimo2` · `minicpm` · `minicpm3` · `minicpm5_moe` · `minimax-m2` · `minimax-m3` · `mistral3` · `mpt` |
 | **N** | `nemotron` · `nemotron_h` · `nemotron_h_moe` |
 | **O** | `olmo` · `olmo2` · `olmoe` · `openelm` · `orion` |
-| **P** | `paddleocr` · `phi2` · `phi3` · `phimoe` · `plamo` |
+| **P** | `paddleocr` · `pangu-embedded` · `phi2` · `phi3` · `phimoe` · `plamo` |
 | **Q** | `qwen` · `qwen2` · `qwen2moe` · `qwen2vl` · `qwen3` · `qwen35` · `qwen35moe` · `qwen3moe` · `qwen3next` · `qwen3tts` · `qwen3vl` · `qwen3vlmoe` |
 | **R** | `refact` · `rwkv6` · `rwkv6qwen2` · `rwkv7` |
 | **S** | `seed_oss` · `smallthinker` · `smollm3` · `stablelm` · `starcoder` · `starcoder2` · `step35` |
@@ -122,7 +141,7 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 </details>
 
 <details>
-<summary><strong>Encoders</strong> · 9</summary>
+<summary><strong>Encoders</strong> · 10</summary>
 
 | Initial | GGUF architecture names |
 | :---: | :--- |
@@ -130,6 +149,7 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 | **E** | `eurobert` |
 | **G** | `gemma-embedding` |
 | **J** | `jina-bert-v2` · `jina-bert-v3` |
+| **L** | `llama-embed` |
 | **M** | `modern-bert` |
 | **N** | `neo-bert` · `nomic-bert` · `nomic-bert-moe` |
 
@@ -145,23 +165,32 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 </details>
 
 <details>
-<summary><strong>Recognized names without an execution graph</strong> · 70</summary>
+<summary><strong>Diffusion</strong> · 3</summary>
+
+| Initial | GGUF architecture names |
+| :---: | :--- |
+| **D** | `dream` |
+| **L** | `llada` · `llada-moe` |
+
+</details>
+
+<details>
+<summary><strong>Recognized names without an execution graph</strong> · 64</summary>
 
 | Initial | GGUF architecture names |
 | :---: | :--- |
 | **B** | `beam` · `bienenelfe1` |
 | **C** | `chameleon` · `clef` · `clef-omni` · `clef2` · `clip` · `cogvlm` · `cohere_asr_v2` |
-| **D** | `deepseek4` · `deepseek41` · `dflash` · `domynedge` · `dots3note` · `dream` |
+| **D** | `deepseek4` · `deepseek41` · `dflash` · `domynedge` · `dots3note` |
 | **E** | `eagle3` · `ergo` |
 | **G** | `gemma-embedding2` · `gemma3n` · `gemma4-assistant` · `glm5-next` · `gptj` · `grovemoe` |
 | **H** | `hrm_text` · `hunyuan_vl` · `hy_v3` · `hy_v4` · `hy_v4_flash` |
 | **I** | `inkling2` · `inkling2_loop` |
-| **J** | `jais` |
 | **K** | `k2-horizon` · `kimi-k3` · `kimi-k31` · `kokoro` · `kolibri1` |
-| **L** | `limite` · `llada` · `llada-moe` · `llama-embed` |
+| **L** | `limite` |
 | **M** | `maincoder` · `maion-coder` · `maple` · `metis16` · `minimax-01` · `mistral-large4` · `mistral4` · `moshi` · `muse-glimmer` · `muse-spark` |
 | **N** | `nanbeige` |
-| **P** | `pangu-embedded` · `plamo2` · `plamo3` · `plm` · `pockettts` |
+| **P** | `plamo2` · `plamo3` · `plm` · `pockettts` |
 | **Q** | `qwen4exp` |
 | **R** | `raon1` · `ricursive` · `rnd1` |
 | **S** | `sensenova_u1` · `spark2_5` |

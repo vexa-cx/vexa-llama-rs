@@ -21,6 +21,7 @@ pub(super) fn supports(arch: Arch) -> bool {
     matches!(
         arch,
         LLAMA
+            | LLAMA_EMBED
             | GPT2
             | QWEN2
             | QWEN3
@@ -131,7 +132,7 @@ pub(crate) fn validate(
     for scale in scales {
         float(scale, Some(0.))?;
     }
-    let llama_style = matches!(arch, LLAMA | GRANITE | MINICPM | MISTRAL3);
+    let llama_style = matches!(arch, LLAMA | LLAMA_EMBED | GRANITE | MINICPM | MISTRAL3);
     let pre_norm = !matches!(arch, OLMO | OLMO2);
     let post_norm = matches!(arch, GEMMA2 | GEMMA3 | GEMMA_EMBEDDING | OLMO2);
     let window = match arch {

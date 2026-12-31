@@ -70,6 +70,10 @@ Laguna supports per-head and per-channel softplus gates, shared experts and full
 
 Cohere2MoE supports parallel attention and FFN branches with split or fused routed experts. NextN is unsupported. MiniCPM5 MoE uses channel gates before the attention output projection and a selection bias for routed experts. Tests use synthetic F32 weights. Real checkpoint parity remains open.
 
+Dream, LLaDA and LLaDA-MoE support [bidirectional scoring and iterative generation](#diffusion-generation).
+
+Jais uses biased LayerNorm, fused QKV, optional ALiBi and gated SiLU with inverse head-width attention scaling. The openPangu-Embedded decoder uses rotary attention with a required attention output bias and supports tied embeddings. Llama Embed uses `Context::encode` for dense bidirectional sequences. Its MoE and causal configurations are unsupported. These paths have synthetic CPU tests only.
+
 Clover MoE combines full gated attention with recurrent delta layers. The CPU path accepts an explicit recurrent mask or a positive full-attention interval. Both layer types must be present. Tests exercise shared and routed-only experts, cache replay and invalid dimensions.
 
 Flint supports independent per-layer sliding attention and rotary masks, attention sinks, Q/K RMS normalization, dense leading layers and routed plus shared experts. Tests use synthetic F32 tensors and binary masks. Real checkpoint parity remains open.
@@ -122,7 +126,7 @@ Open a file with `ModelParams { vocab_only: true, ..Default::default() }`. This 
 - `model.hparams()?` returns the typed GGUF fields in the architecture namespace, including unrecognized keys. `model.gguf()?` exposes every namespace. `model.save(writer)?` preserves the original file.
 - `model.arch().layout()` exposes direct metadata and tensor declarations from the supplied source. The key prefix `%s` stands for the GGUF architecture name. Tensor placeholders `{i}` and `{expert}` denote indices.
 - `model.validate_layout()?` checks common fields, expert routing limits, architecture-specific declarations and required weights. The 15 dense and eight BERT-family validators check dimensions. Other architectures use static checks. Conditional weights, alternate representations and dimensions for those architectures still need verification alongside their graphs. Passing this check does not imply that a production checkpoint can run.
-- `model.arch().check_graph()` resolves the same builder as normal loading. 118 architectures have a CPU builder. The remaining 70 recognized variants return `Error::Arch` with the missing graph name. The file loader wraps this in `std::io::Error` for compatibility. `Arch::UNKNOWN` is separate from the 188 names.
+- `model.arch().check_graph()` resolves the same builder as normal loading. 124 architectures have a CPU builder. The remaining 64 recognized variants return `Error::Arch` with the missing graph name. The file loader wraps this in `std::io::Error` for compatibility. `Arch::UNKNOWN` is separate from the 188 names.
 
 The catalog has model-specific declarations for 186 architectures. CLIP is a quantization-only placeholder in the upstream model factory. GPTJ has an enum name and no factory entry in this release. Neither supplies a tensor layout here. KOLIBRI1 shares BIENENELFE1's loader in the supplied release.
 
@@ -173,3 +177,24 @@ The sparse and recurrent paths retain per-token history for rewind. The CPU impl
 For BERT, Jina BERT v2 and v3, Nomic BERT and its MoE variant, ModernBERT, NeoBERT and EuroBERT, use `Context::encode` or `Context::process` with a complete batch. Each sequence attends bidirectionally within its own rows. The context exposes selected embeddings and returns no decoder logits. Set `Pooling::Rank` for scores from a first-position classifier. The tested variants use a single linear classifier. Model-specific classifier activations, decision layers and local-attention patterns still need reference comparisons.
 
 Run `cargo test --offline -p vexa-llama-rs --test encoders --test layouts --test context` to check encoder isolation, four-layer decoders and the public API.
+
+## Diffusion generation
+
+`Model::diffusion_logits` returns unshifted vocabulary scores for each position in a nonempty sequence. `Model::diffusion_generate` appends masks to a prompt and returns the generated suffix. It recomputes bidirectional hidden states each round and projects only the pending positions in the active block.
+
+```rust
+use vexa_llama_rs::{DiffusionSchedule, Model};
+
+fn complete(model: &Model, prompt: &[usize], mask: usize) -> std::io::Result<Vec<usize>> {
+    model.diffusion_generate(prompt, mask, 16, 8, DiffusionSchedule::Blocks(4), 0.0)
+}
+```
+
+- `Blocks(4)` resolves four tokens at a time from left to right. In this example each block gets two rounds. The block size must divide the output length and the block count must divide the step count.
+- `Timesteps(0.001)` considers the entire suffix at once. The endpoint must be finite and in `[0, 1)`. The final round fills all remaining masks.
+- Choose one to as many steps as output tokens. The combined length must fit the context. The mask ID must be in the vocabulary and absent from the prompt.
+- Guidance zero uses one forward pass. Positive guidance adds a second pass with the prompt masked. A scale of one doubles the difference between conditional and unconditional logits before adding it back to the unconditional logits.
+- Each position proposes its highest-scoring non-mask token. Positions with the highest softmax confidence are filled first. Ties favor earlier positions and lower token IDs.
+- The GGUF boolean `diffusion.shift_logits` selects previous-row predictions. When absent, Dream uses the preceding row and the LLaDA variants use the current row. Row zero always uses itself.
+
+This CPU implementation requires full rotary dimensions and equal embedding and total query widths. Stochastic sampling, automatic EOS stopping and output adapters remain unsupported. Synthetic tests cover scheduling and indexing. Production checkpoint parity remains unverified.
