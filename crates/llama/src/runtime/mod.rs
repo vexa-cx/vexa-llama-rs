@@ -297,6 +297,31 @@ impl CpuGraph {
         {
             return Err(bad("Bienenelfe expert settings"));
         }
+        // mirrors: src/models/ergo.cpp::load_arch_hparams
+        let ergo = arch == Arch::ERGO;
+        if ergo {
+            let lead = int("leading_dense_block_count", 0, count + 1)?;
+            if lead > count
+                || int("attention.sliding_window", 0, 0)? == 0
+                || rot != width
+                || (lead < count
+                    && (int("expert_used_count", 0, 0)? == 0
+                        || int("expert_shared_feed_forward_length", 0, 0)? == 0))
+            {
+                return Err(bad("Ergo layer settings"));
+            }
+            let mask = "attention.sliding_window_pattern";
+            if let Some(Value::Array(_, v)) = meta(mask) {
+                if v.len() != count {
+                    return Err(bad(mask));
+                }
+                for i in 0..count {
+                    if int(mask, i, 2)? > 1 {
+                        return Err(bad(mask));
+                    }
+                }
+            }
+        }
         // mirrors: src/models/maion-coder.cpp::load_arch_hparams
         let maion = arch == Arch::MAION_CODER;
         let local_rope = is_bienenelfe || maion || arch == Arch::MAPLE;
@@ -767,7 +792,8 @@ impl CpuGraph {
         }
         // mirrors: src/models/bailingmoe.cpp and src/models/bailingmoe2.cpp
         // mirrors: src/models/dots1.cpp and src/models/exaone-moe.cpp
-        let configurable = is_bienenelfe
+        let configurable = ergo
+            || is_bienenelfe
             || matches!(arch, Arch::FLINT | Arch::LAGUNA | Arch::STEP35)
             || glm
             || ocr
@@ -805,6 +831,7 @@ impl CpuGraph {
                             arch,
                             Arch::LAGUNA
                                 | Arch::STEP35
+                                | Arch::ERGO
                                 | Arch::AFMOE
                                 | Arch::COHERE2MOE
                                 | Arch::MINICPM5_MOE
@@ -1073,6 +1100,7 @@ impl CpuGraph {
                     arch,
                     Arch::FLINT
                         | Arch::LAGUNA
+                        | Arch::ERGO
                         | Arch::AFMOE
                         | Arch::COHERE2MOE
                         | Arch::MINICPM5_MOE
@@ -1164,8 +1192,31 @@ impl CpuGraph {
             } else {
                 used
             };
-            // mirrors: src/models/maion-coder.cpp. The router sees the full residual width.
-            if maion {
+            // mirrors: src/models/ergo.cpp and src/models/maion-coder.cpp tensor layouts.
+            if ergo {
+                for key in ["attn_resid_scale", "ffn_resid_scale"] {
+                    w.expect(&format!("{prefix}.{key}.weight"), &[d])?;
+                }
+                if routed {
+                    let n = int("expert_feed_forward_length", i, 0)?;
+                    let shared = int("expert_shared_feed_forward_length", 0, 0)?;
+                    if n == 0 {
+                        return Err(bad("Ergo expert width"));
+                    }
+                    w.expect(&format!("{prefix}.ffn_gate_inp.weight"), &[d, experts])?;
+                    w.expect(&format!("{prefix}.exp_probs_b.bias"), &[experts])?;
+                    w.expect(&format!("{prefix}.ffn_up_exps.weight"), &[d, n, experts])?;
+                    w.expect(&format!("{prefix}.ffn_down_exps.weight"), &[n, d, experts])?;
+                    w.expect(&format!("{prefix}.ffn_post_exp_norm.weight"), &[d, experts])?;
+                    w.expect(&format!("{prefix}.ffn_up_shexp.weight"), &[d, shared])?;
+                    w.expect(&format!("{prefix}.ffn_down_shexp.weight"), &[shared, d])?;
+                    w.expect(&format!("{prefix}.ffn_post_shexp_norm.weight"), &[d])?;
+                } else {
+                    let n = int("feed_forward_length", i, 0)?;
+                    w.expect(&format!("{prefix}.ffn_up.weight"), &[d, n])?;
+                    w.expect(&format!("{prefix}.ffn_down.weight"), &[n, d])?;
+                }
+            } else if maion {
                 let latent = int("moe_latent_size", 0, 0)?;
                 if routed {
                     let n = int("expert_feed_forward_length", i, 0)?;
@@ -1453,6 +1504,7 @@ impl CpuGraph {
             let window = if small_local {
                 4096
             } else if mixed_local
+                || ergo && local_pattern
                 || af_local
                 || openai_local
                 || exa_local
@@ -1520,6 +1572,7 @@ impl CpuGraph {
                 }
             }
             let rope = rope
+                && (!ergo || local_pattern)
                 && (!local_rope || int(pattern, i, 0)? != 0)
                 && (arch != Arch::COHERE2MOE
                     || cohere_local
@@ -1689,7 +1742,7 @@ impl CpuGraph {
             logit_scale,
             mla,
             gemma,
-            post: post || maion || is_bienenelfe || arch == Arch::DOMYN_EDGE,
+            post: post || ergo || maion || is_bienenelfe || arch == Arch::DOMYN_EDGE,
             attn_cap,
             final_cap,
             scale,
@@ -1898,6 +1951,7 @@ impl CpuGraph {
                     | Arch::LAGUNA
                     | Arch::FLINT
                     | Arch::MAPLE
+                    | Arch::ERGO
                     | Arch::MAION_CODER
                     | Arch::BIENENELFE1
                     | Arch::KOLIBRI1
@@ -1919,6 +1973,7 @@ impl CpuGraph {
                 let (a, b) = if matches!(
                     self.arch,
                     Arch::BAILINGMOE
+                        | Arch::ERGO
                         | Arch::LLAMA
                         | Arch::MAINCODER
                         | Arch::CHAMELEON
@@ -2114,6 +2169,7 @@ impl CpuGraph {
                 Arch::DOMYN_EDGE
                     | Arch::EXAONE_MOE
                     | Arch::MAPLE
+                    | Arch::ERGO
                     | Arch::MAION_CODER
                     | Arch::BIENENELFE1
                     | Arch::KOLIBRI1
@@ -2356,7 +2412,8 @@ impl CpuGraph {
             // mirrors: src/models/arcee.cpp, jais2.cpp and nemotron.cpp
             if matches!(
                 self.arch,
-                Arch::PLM
+                Arch::ERGO
+                    | Arch::PLM
                     | Arch::ARCEE
                     | Arch::JAIS2
                     | Arch::NEMOTRON
@@ -2538,6 +2595,14 @@ impl CpuGraph {
                 continue;
             }
             let mut y = run(Some(i), x, "_exps")?;
+            // mirrors: src/llama-graph.cpp::build_moe_ffn, normalize before mixing.
+            if self.arch == Arch::ERGO {
+                rms(
+                    &mut y,
+                    self.eps,
+                    &self.w.row(&format!("{p}.ffn_post_exp_norm.weight"), i)?,
+                );
+            }
             for a in &mut y {
                 *a *= weight(i) / z
             }
@@ -2551,6 +2616,11 @@ impl CpuGraph {
         }
         if self.arch == Arch::ARCTIC {
             add(&mut out, &dense)?;
+        }
+        if self.arch == Arch::ERGO {
+            let shared = self.norm(&format!("{p}.ffn_post_shexp_norm"), run(None, x, "_shexp")?)?;
+            add(&mut out, &shared)?;
+            return Ok(out);
         }
         // mirrors: src/models/deepseek.cpp
         if self.router_shared
@@ -2805,6 +2875,15 @@ impl Session<'_> {
             if l.skip_ff {
                 continue;
             }
+            if g.arch == Arch::ERGO {
+                let dim = x.len();
+                for (v, s) in x
+                    .iter_mut()
+                    .zip(g.w.expect(&format!("{p}.attn_resid_scale.weight"), &[dim])?)
+                {
+                    *v *= s;
+                }
+            }
             add(&mut x, &y)?;
             if matches!(
                 g.arch,
@@ -2871,6 +2950,15 @@ impl Session<'_> {
             if g.residual != 1. {
                 for a in &mut ff {
                     *a *= g.residual
+                }
+            }
+            if g.arch == Arch::ERGO {
+                let dim = x.len();
+                for (v, s) in x
+                    .iter_mut()
+                    .zip(g.w.expect(&format!("{p}.ffn_resid_scale.weight"), &[dim])?)
+                {
+                    *v *= s;
                 }
             }
             add(&mut x, &ff)?;

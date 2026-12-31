@@ -118,6 +118,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             | STEP35
             | MIMO2
             | MAPLE
+            | ERGO
             | MAION_CODER
             | BIENENELFE1
             | KOLIBRI1
@@ -777,6 +778,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 | VLLM_DECISION2
                 | MELLUM
                 | MAPLE
+                | ERGO
                 | MAION_CODER
                 | BIENENELFE1
                 | KOLIBRI1
@@ -817,6 +819,30 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             add("attn_v", &[16, 8]);
         }
         add("attn_output", &[if arch == MIMO2 { 12 } else { 16 }, 16]);
+        if arch == ERGO {
+            for key in [
+                "attn_resid_scale",
+                "ffn_resid_scale",
+                "post_attention_norm",
+                "post_ffw_norm",
+            ] {
+                add(key, &[16]);
+            }
+            if i == 0 {
+                add("ffn_up", &[16, 40]);
+                add("ffn_down", &[40, 16]);
+            } else {
+                add("ffn_gate_inp", &[16, 4]);
+                add("ffn_up_exps", &[16, 20, 4]);
+                add("ffn_down_exps", &[20, 16, 4]);
+                add("ffn_post_exp_norm", &[16, 4]);
+                add("ffn_up_shexp", &[16, 32]);
+                add("ffn_down_shexp", &[32, 16]);
+                add("ffn_post_shexp_norm", &[16]);
+                weights.push((format!("blk.{i}.exp_probs_b.bias"), vec![4]));
+            }
+            continue;
+        }
         if arch == MAION_CODER {
             add("post_attention_norm", &[16]);
             add("post_ffw_norm", &[16]);
@@ -1171,6 +1197,7 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        ERGO,
         MAION_CODER,
         DOMYN_EDGE,
         BIENENELFE1,
@@ -1317,6 +1344,9 @@ fn grouped_query_forward() -> Result<()> {
         } else {
             vec![]
         };
+        if arch == ERGO {
+            extra = ergo_fields(1, 0);
+        }
         if arch == MAION_CODER {
             extra = maion_fields(2, 6, 2);
         }
@@ -3422,5 +3452,54 @@ fn maion_latent_routing() -> Result<()> {
     ] {
         assert!(run(2, 6, 2, key).is_err());
     }
+    Ok(())
+}
+
+fn ergo_fields(lead: u32, gate: u32) -> Vec<(&'static str, Value<'static>)> {
+    vec![
+        ("leading_dense_block_count", Value::U32(lead)),
+        ("expert_count", Value::U32(4)),
+        ("expert_used_count", Value::U32(2)),
+        ("expert_feed_forward_length", Value::U32(20)),
+        ("expert_shared_feed_forward_length", Value::U32(32)),
+        ("expert_gating_func", Value::U32(gate)),
+        ("expert_weights_scale", Value::F32(1.5)),
+        ("expert_weights_norm", Value::Bool(true)),
+        ("attention.sliding_window", Value::U32(2)),
+    ]
+}
+#[test]
+fn ergo_expert_norms() -> Result<()> {
+    let run = |lead, gate, zero: &str, period: Option<u32>| {
+        let mut fields = ergo_fields(lead, gate);
+        if let Some(n) = period {
+            fields.push(("attention.sliding_window_pattern", Value::U32(n)));
+        }
+        let mut bytes = vec![];
+        fixture(ERGO, 4, fields, "-")?.save(&mut bytes)?;
+        let mut file = gguf::Model::parse(&bytes)?;
+        let zeros;
+        if !zero.is_empty() {
+            let tensor = file.tensors.iter_mut().find(|t| t.name == zero).unwrap();
+            zeros = vec![0; tensor.data.len()];
+            tensor.data = &zeros;
+        }
+        Model::load_from_reader(file.encode()?.as_slice(), Default::default())?
+            .logits(&[2, 3, 7, 9], false)
+    };
+    let a = run(1, 0, "", None)?;
+    assert_eq!(a, run(1, 2, "", Some(4))?);
+    assert_ne!(a, run(1, 1, "", None)?);
+    assert_ne!(a, run(1, 0, "", Some(2))?);
+    for name in [
+        "attn_resid_scale",
+        "ffn_resid_scale",
+        "ffn_post_exp_norm",
+        "ffn_post_shexp_norm",
+    ] {
+        assert_ne!(a, run(1, 0, &format!("blk.2.{name}.weight"), None)?);
+    }
+    assert!(run(5, 0, "", None).is_err());
+    assert!(run(2, 0, "", None).is_err());
     Ok(())
 }

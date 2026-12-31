@@ -186,7 +186,7 @@ pub(crate) fn builder(arch: Arch) -> Result<Builder, Error> {
         Arch::TINY_VOCA => Err(Error::Arch("graph not ported: TINY_VOCA".into())),
         Arch::K2_HORIZON => Err(Error::Arch("graph not ported: K2_HORIZON".into())),
         Arch::BEAM => Err(Error::Arch("graph not ported: BEAM".into())),
-        Arch::ERGO => Err(Error::Arch("graph not ported: ERGO".into())),
+        Arch::ERGO => Ok(CpuGraph::build),
         Arch::BIENENELFE1 => Ok(CpuGraph::build),
         Arch::KOLIBRI1 => Ok(CpuGraph::build),
         Arch::RICURSIVE => Err(Error::Arch("graph not ported: RICURSIVE".into())),

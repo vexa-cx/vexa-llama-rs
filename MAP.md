@@ -2068,7 +2068,7 @@
 | `src/models/dream.cpp` | `llama` | partial — diffusion_forward |
 | `src/models/dspark.cpp` | `llama` | todo |
 | `src/models/eagle3.cpp` | `llama` | todo |
-| `src/models/ergo.cpp` | `llama` | todo |
+| `src/models/ergo.cpp` | `llama` | partial — grouped_query_forward, ergo_expert_norms |
 | `src/models/ernie4-5-moe.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/ernie4-5.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/eurobert.cpp` | `llama` | partial — encoder_layouts (bidirectional forward and rank) |

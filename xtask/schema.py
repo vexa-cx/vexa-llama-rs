@@ -153,6 +153,7 @@ for variant in arch:
         'DOMYN_EDGE',
         'DOTS1',
         'DREAM',
+        'ERGO',
         'ERNIE4_5',
         'ERNIE4_5_MOE',
         'EUROBERT',
