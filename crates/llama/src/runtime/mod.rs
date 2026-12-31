@@ -229,6 +229,12 @@ impl CpuGraph {
         } else {
             int("rope.dimension_count", 0, width)?
         };
+        // mirrors: src/models/dream.cpp, llada.cpp and llada-moe.cpp
+        if matches!(arch, Arch::DREAM | Arch::LLADA | Arch::LLADA_MOE)
+            && (rot != width || width.checked_mul(h) != Some(d))
+        {
+            return Err(bad("diffusion head geometry"));
+        }
         if rot == 0
             || rot % 2 != 0
             || rot > width
@@ -386,6 +392,7 @@ impl CpuGraph {
                     | Arch::MELLUM
                     | Arch::LAGUNA
                     | Arch::QWEN3MOE
+                    | Arch::LLADA_MOE
                     | Arch::QWEN3VLMOE
                     | Arch::CLOVER_MOE
                     | Arch::QWEN35MOE
@@ -1126,7 +1133,7 @@ impl CpuGraph {
                 let n = if arch == Arch::COHERE2MOE && int("expert_feed_forward_length", i, 0)? == 0
                 {
                     ff
-                } else if arch == Arch::MELLUM {
+                } else if matches!(arch, Arch::MELLUM | Arch::LLADA_MOE) {
                     match int("expert_feed_forward_length", i, 0)? {
                         0 => ff / used,
                         n => n,
@@ -1707,7 +1714,9 @@ impl CpuGraph {
         {
             return Ok(());
         }
-        let factors = if matches!(self.arch, Arch::GEMMA4 | Arch::LFM3) && l.window > 0 {
+        let factors = if self.arch == Arch::LLADA
+            || matches!(self.arch, Arch::GEMMA4 | Arch::LFM3) && l.window > 0
+        {
             None
         } else if self.arch == Arch::STEP35 && self.w.has("rope_freqs.weight") {
             Some(
@@ -1745,6 +1754,7 @@ impl CpuGraph {
                     | Arch::LAGUNA
                     | Arch::FLINT
                     | Arch::QWEN3MOE
+                    | Arch::LLADA_MOE
                     | Arch::QWEN3VLMOE
                     | Arch::CLOVER_MOE
                     | Arch::QWEN35MOE
@@ -1763,6 +1773,7 @@ impl CpuGraph {
                     Arch::BAILINGMOE
                         | Arch::LLAMA
                         | Arch::LLAMA_EMBED
+                        | Arch::LLADA
                         | Arch::LLAMA4
                         | Arch::NEO_BERT
                         | Arch::DECI
@@ -2282,7 +2293,7 @@ impl CpuGraph {
         let weight = |i: usize| probs[i];
         let z: f32 = if !matches!(
             self.arch,
-            Arch::QWEN2MOE | Arch::JAMBA | Arch::OLMOE | Arch::DEEPSEEK
+            Arch::QWEN2MOE | Arch::LLADA_MOE | Arch::JAMBA | Arch::OLMOE | Arch::DEEPSEEK
         ) && self.router_normalize
             && self.mla.as_ref().is_none_or(|m| m.normalize)
         {

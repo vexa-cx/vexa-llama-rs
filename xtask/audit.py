@@ -46,7 +46,8 @@ if "(LLAMA_EMBED," in layouts and "c.encode(&b)?" in layouts:
     enc.append("LLAMA_EMBED")
 decision = layouts.split("fn decision_head()", 1)[1].split("#[test]", 1)[0]
 heads = ["VLLM_DECISION2"] if "VLLM_DECISION2" in decision and ".decision_scores(" in decision else []
-require(Counter(active) == Counter(dec + enc + heads),
-        f"Check duplicate or missing fixtures: {sorted(set(active) ^ set(dec + enc + heads))}")
-print(f"{len(mapped)} source paths, {len(dec)} decoders, {len(enc)} encoders, scoring heads {len(heads)}, "
+diffusion = re.findall(r"\b[A-Z][A-Z_0-9]+\b", fixtures("layouts.rs", "diffusion_forward"))
+require(Counter(active) == Counter(dec + enc + heads + diffusion),
+        f"Check duplicate or missing fixtures: {sorted(set(active) ^ set(dec + enc + heads + diffusion))}")
+print(f"{len(mapped)} source paths, {len(dec)} decoders, {len(enc)} encoders, scoring heads {len(heads)}, diffusion {len(diffusion)}, "
       f"{len(pending)} pending graphs")

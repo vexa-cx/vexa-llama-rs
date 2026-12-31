@@ -38,6 +38,7 @@ The [tiny model](tests/fixtures/tiny.gguf) has synthetic weights. Its repeatable
 | [Tokenization](crates/llama/src/tokenizer) | **Selected vocabularies** | Encode and decode BPE, SentencePiece, WordPiece, UGM, RWKV and PLaMo 2/3 text. |
 | [Generation](crates/llama/tests/layouts.rs) | **110 decoder layouts** | Compute logits, decode incrementally, reuse cached tokens and replay a branch. |
 | [Embeddings](crates/llama/tests/encoders.rs) | **10 encoder layouts** | Encode complete sequences, pool vectors and compare cosine similarity. |
+| [Diffusion](crates/llama/src/runtime/encoder.rs) | **3 layouts** | Run one bidirectional pass with `Model::diffusion_logits` and read vocabulary scores at every position. |
 | [Option scoring](crates/llama/src/runtime/decision.rs) | **Decision2** | Score multiple answers to one question in a single sequence. |
 | [Batching](crates/llama/examples/batched.rs) | **CPU** | Process independent prompts together and select outputs by sequence. |
 | [Quantization](crates/ggml-cpu/src/quant) | **37 storage types** | Encode and decode rows and compute scalar dot products. |
@@ -45,7 +46,7 @@ The [tiny model](tests/fixtures/tiny.gguf) has synthetic weights. Its repeatable
 | Image and audio input | **Unavailable** | Multimodal model names below cover selected text paths only. |
 
 > [!NOTE]
-> Vexa is an in-progress Rust port of llama.cpp 1.2.0. Small test models exercise **121 of 188** recognized architecture names. A passing layout test covers a specific configuration. Check your model’s tokenizer, tensor shapes and quantization before relying on its output.
+> Vexa is an in-progress Rust port of llama.cpp 1.2.0. Small test models exercise **124 of 188** recognized architecture names. A passing layout test covers a specific configuration. Check your model’s tokenizer, tensor shapes and quantization before relying on its output.
 
 ## Examples
 
@@ -78,6 +79,14 @@ fn main() -> std::io::Result<()> {
     println!("Replayed {} logits", replay.len());
     Ok(())
 }
+```
+
+### Score one masked position
+
+The [diffusion example](crates/llama/examples/diffusion.rs) accepts a Dream, LLaDA or LLaDA-MoE GGUF path, a zero-based position and a sequence of token IDs. Replace the sample IDs with your tokenized input, including your model’s mask ID at the selected position. This example scores the second token in one pass.
+
+```sh
+cargo run --offline -p vexa-llama-rs --example diffusion -- ./llada.gguf 1 1 2 3
 ```
 
 ### Run the bundled demos
@@ -146,19 +155,29 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 </details>
 
 <details>
-<summary><strong>Recognized names without an execution graph</strong> · 67</summary>
+<summary><strong>Diffusion</strong> · 3</summary>
+
+| Initial | GGUF architecture names |
+| :---: | :--- |
+| **D** | `dream` |
+| **L** | `llada` · `llada-moe` |
+
+</details>
+
+<details>
+<summary><strong>Recognized names without an execution graph</strong> · 64</summary>
 
 | Initial | GGUF architecture names |
 | :---: | :--- |
 | **B** | `beam` · `bienenelfe1` |
 | **C** | `chameleon` · `clef` · `clef-omni` · `clef2` · `clip` · `cogvlm` · `cohere_asr_v2` |
-| **D** | `deepseek4` · `deepseek41` · `dflash` · `domynedge` · `dots3note` · `dream` |
+| **D** | `deepseek4` · `deepseek41` · `dflash` · `domynedge` · `dots3note` |
 | **E** | `eagle3` · `ergo` |
 | **G** | `gemma-embedding2` · `gemma3n` · `gemma4-assistant` · `glm5-next` · `gptj` · `grovemoe` |
 | **H** | `hrm_text` · `hunyuan_vl` · `hy_v3` · `hy_v4` · `hy_v4_flash` |
 | **I** | `inkling2` · `inkling2_loop` |
 | **K** | `k2-horizon` · `kimi-k3` · `kimi-k31` · `kokoro` · `kolibri1` |
-| **L** | `limite` · `llada` · `llada-moe` |
+| **L** | `limite` |
 | **M** | `maincoder` · `maion-coder` · `maple` · `metis16` · `minimax-01` · `mistral-large4` · `mistral4` · `moshi` · `muse-glimmer` · `muse-spark` |
 | **N** | `nanbeige` |
 | **P** | `plamo2` · `plamo3` · `plm` · `pockettts` |

@@ -10,7 +10,8 @@ active = set(re.findall(r"Arch::(\w+) => Ok\(CpuGraph::build\)", (src / "dispatc
 assert len(names) == 188 and active <= names.keys()
 enc = {key for key in active if "BERT" in key or key in {"GEMMA_EMBEDDING","LLAMA_EMBED"}}
 heads = {"VLLM_DECISION2"}
-dec = active - enc - heads
+diffusion = {"DREAM", "LLADA", "LLADA_MOE"}
+dec = active - enc - heads - diffusion
 pending = names.keys() - active
 
 
@@ -24,7 +25,7 @@ def table(keys):
 
 
 blocks = []
-for title, keys in [("CPU decoders", dec), ("Encoders", enc), ("Option scoring", heads),
+for title, keys in [("CPU decoders", dec), ("Encoders", enc), ("Option scoring", heads), ("Diffusion", diffusion),
                     ("Recognized names without an execution graph", pending)]:
     blocks.append(f"<details>\n<summary><strong>{title}</strong> · {len(keys)}</summary>\n\n{table(keys)}\n\n</details>")
 path = root / "README.md"

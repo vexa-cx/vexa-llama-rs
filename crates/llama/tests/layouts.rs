@@ -100,6 +100,9 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         }
     }
     let mut weights = vec![("token_embd.weight".to_owned(), vec![16, 128])];
+    if arch == LLADA_MOE {
+        weights.push(("output.weight".into(), vec![16, 128]));
+    }
     if arch == LFM3 {
         weights.push(("rope_freqs.weight".into(), vec![4]));
     }
@@ -738,6 +741,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 | VLLM_DECISION2
                 | MELLUM
                 | QWEN3MOE
+                | LLADA_MOE
                 | QWEN3TTS
                 | QWEN3VL
                 | QWEN3VLMOE
@@ -884,7 +888,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         }
         if matches!(
             arch,
-            OPENAI_MOE | MINIMAX_M2 | SMALLTHINKER | MELLUM | QWEN3MOE | QWEN3VLMOE
+            OPENAI_MOE | MINIMAX_M2 | SMALLTHINKER | MELLUM | LLADA_MOE | QWEN3MOE | QWEN3VLMOE
         ) || arch == LLAMA4 && i % 2 == 1
         {
             if arch == LLAMA4 {
@@ -2861,5 +2865,71 @@ fn pangu_projection_bias() -> Result<()> {
         .unwrap()
         .data = &[0; 64];
     assert_ne!(base, run(&file.encode()?)?);
+    Ok(())
+}
+
+#[test]
+fn diffusion_forward() -> Result<()> {
+    for arch in [DREAM, LLADA, LLADA_MOE] {
+        let build = |width, omit| {
+            let mut fields = vec![];
+            if arch == LLADA_MOE {
+                fields.extend([
+                    ("expert_count", Value::U32(4)),
+                    ("expert_used_count", Value::U32(2)),
+                ]);
+                if width != 0 {
+                    fields.push(("expert_feed_forward_length", Value::U32(width)));
+                }
+            }
+            reload_fixture(arch, 4, fields, omit)
+        };
+        let m = build(0, "-")?;
+        let ids = [1, 3, 7, 9];
+        let out = m.diffusion_logits(&ids)?;
+        assert_eq!(out.len(), 4);
+        assert!(
+            out.iter()
+                .all(|row| row.len() == 128 && row.iter().all(|v| v.is_finite()))
+        );
+        assert_ne!(out[0], m.diffusion_logits(&[1, 3, 7, 8])?[0]);
+        assert_ne!(out[3], m.diffusion_logits(&[2, 3, 7, 9])?[3]);
+        assert_eq!(out, m.diffusion_logits(&ids)?);
+        assert!(m.logits(&ids, false).is_err());
+        for invalid in [&[][..], &[128], &[0; 129]] {
+            assert!(m.diffusion_logits(invalid).is_err());
+        }
+        if arch == LLADA_MOE {
+            assert_eq!(out, build(20, "-")?.diffusion_logits(&ids)?);
+            assert!(build(19, "-").is_err());
+            assert!(build(20, "blk.0.attn_q_norm.weight").is_err());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn diffusion_rotary_layouts() -> Result<()> {
+    let run = |arch, ids: &[usize]| reload_fixture(arch, 2, vec![], "-")?.diffusion_logits(ids);
+    // Identical weights agree at position zero, then NEOX and adjacent pairs diverge.
+    assert_eq!(run(DREAM, &[1])?, run(LLADA, &[1])?);
+    assert_ne!(run(DREAM, &[1, 2, 3])?, run(LLADA, &[1, 2, 3])?);
+    for arch in [DREAM, LLADA] {
+        assert!(
+            reload_fixture(arch, 2, vec![("rope.dimension_count", Value::U32(4))], "-").is_err()
+        );
+    }
+    let mut bytes = vec![];
+    fixture(LLADA, 2, vec![], "-")?.save(&mut bytes)?;
+    let mut file = gguf::Model::parse(&bytes)?;
+    let factors = 2f32.to_le_bytes().repeat(4);
+    file.tensors.push(Tensor {
+        name: "rope_freqs.weight",
+        dims: vec![4],
+        dtype: 0,
+        data: &factors,
+    });
+    let m = Model::load_from_reader(file.encode()?.as_slice(), Default::default())?;
+    assert_eq!(m.diffusion_logits(&[1, 2, 3])?, run(LLADA, &[1, 2, 3])?);
     Ok(())
 }

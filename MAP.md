@@ -2065,7 +2065,7 @@
 | `src/models/domyn-edge.cpp` | `llama` | todo |
 | `src/models/dots1.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/dots3note.cpp` | `llama` | todo |
-| `src/models/dream.cpp` | `llama` | todo |
+| `src/models/dream.cpp` | `llama` | partial — diffusion_forward |
 | `src/models/dspark.cpp` | `llama` | todo |
 | `src/models/eagle3.cpp` | `llama` | todo |
 | `src/models/ergo.cpp` | `llama` | todo |
@@ -2126,8 +2126,8 @@
 | `src/models/lfm3.cpp` | `llama` | partial — grouped_query_forward, shortconv_validation |
 | `src/models/lilicorr.cpp` | `llama` | todo |
 | `src/models/limite.cpp` | `llama` | todo |
-| `src/models/llada-moe.cpp` | `llama` | todo |
-| `src/models/llada.cpp` | `llama` | todo |
+| `src/models/llada-moe.cpp` | `llama` | partial — diffusion_forward |
+| `src/models/llada.cpp` | `llama` | partial — diffusion_forward |
 | `src/models/llama-embed.cpp` | `llama` | partial — dense_variants |
 | `src/models/llama.cpp` | `llama` | partial — single_llama_layer, dense_rope, dense_layers, dense_missing, golden_generation, quantized_generation, incremental_reference, grouped_query_forward |
 | `src/models/llama4.cpp` | `llama` | partial — grouped_query_forward |

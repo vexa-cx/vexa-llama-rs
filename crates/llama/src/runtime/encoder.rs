@@ -15,7 +15,10 @@ pub(super) fn gelu_erf(x: f32) -> f32 {
 impl CpuGraph {
     pub(crate) fn is_encoder(&self) -> bool {
         crate::model::bert::supports(self.arch)
-            || matches!(self.arch, GEMMA_EMBEDDING | LLAMA_EMBED)
+            || matches!(
+                self.arch,
+                GEMMA_EMBEDDING | LLAMA_EMBED | DREAM | LLADA | LLADA_MOE
+            )
     }
     pub(crate) fn limit(&self) -> usize {
         self.context
@@ -23,7 +26,7 @@ impl CpuGraph {
     fn enc_norm(&self, key: &str, mut x: Vec<f32>) -> Result<Vec<f32>> {
         if !matches!(
             self.arch,
-            NEO_BERT | EUROBERT | GEMMA_EMBEDDING | LLAMA_EMBED
+            NEO_BERT | EUROBERT | GEMMA_EMBEDDING | LLAMA_EMBED | DREAM | LLADA | LLADA_MOE
         ) {
             let mean = x.iter().sum::<f32>() / x.len() as f32;
             for a in &mut x {
@@ -45,7 +48,14 @@ impl CpuGraph {
         let d = self.w.get("token_embd.weight")?.dims[0];
         let pre = matches!(
             self.arch,
-            MODERN_BERT | NEO_BERT | EUROBERT | GEMMA_EMBEDDING | LLAMA_EMBED
+            MODERN_BERT
+                | NEO_BERT
+                | EUROBERT
+                | GEMMA_EMBEDDING
+                | LLAMA_EMBED
+                | DREAM
+                | LLADA
+                | LLADA_MOE
         );
         let mut hidden = vec![];
         for &(pos, input) in rows {
@@ -100,7 +110,9 @@ impl CpuGraph {
                 }
                 for (key, vec) in [("q", &mut q), ("k", &mut k)] {
                     let name = format!("{p}.attn_{key}_norm");
-                    if self.arch != GEMMA_EMBEDDING && self.w.has(&format!("{name}.weight")) {
+                    if !matches!(self.arch, GEMMA_EMBEDDING | LLADA_MOE)
+                        && self.w.has(&format!("{name}.weight"))
+                    {
                         *vec = self.enc_norm(&name, std::mem::take(vec))?
                     }
                     if !matches!(self.arch, BERT | JINA_BERT_V2) {
@@ -161,7 +173,11 @@ impl CpuGraph {
                 } else {
                     att.clone()
                 };
-                let mut ff = self.encoder_ff(l, &b)?;
+                let mut ff = if matches!(self.arch, DREAM | LLADA | LLADA_MOE) {
+                    self.ff(l, &b, &att, None)?
+                } else {
+                    self.encoder_ff(l, &b)?
+                };
                 if self.arch == GEMMA_EMBEDDING {
                     ff = self.enc_norm(&format!("{p}.post_ffw_norm"), ff)?
                 }
@@ -258,5 +274,41 @@ impl CpuGraph {
         } else {
             Err(bad("missing classifier"))
         }
+    }
+}
+
+// mirrors: src/models/dream.cpp, llada.cpp and llada-moe.cpp
+impl crate::Model {
+    /// Evaluate one bidirectional denoising pass over all input positions.
+    /// Each row contains raw vocabulary logits for the corresponding token.
+    /// Callers choose which positions to mask or replace between passes.
+    pub fn diffusion_logits(&self, ids: &[usize]) -> Result<Vec<Vec<f32>>> {
+        let g = self.graph.as_ref().ok_or_else(|| bad("missing graph"))?;
+        if !matches!(g.arch, DREAM | LLADA | LLADA_MOE) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "expected a diffusion language model",
+            ));
+        }
+        if ids.is_empty() || ids.len() > g.context {
+            return Err(bad("diffusion sequence length"));
+        }
+        let tokens: Vec<_> = ids.iter().copied().map(Input::Token).collect();
+        let rows: Vec<_> = tokens.iter().enumerate().collect();
+        let output = if g.w.has("output.weight") {
+            "output.weight"
+        } else {
+            "token_embd.weight"
+        };
+        g.encode(&rows)?
+            .into_iter()
+            .map(|hidden| {
+                let logits = g.w.product(output, &hidden, None)?;
+                if logits.iter().any(|x| !x.is_finite()) {
+                    return Err(bad("diffusion logits"));
+                }
+                Ok(logits)
+            })
+            .collect()
     }
 }
