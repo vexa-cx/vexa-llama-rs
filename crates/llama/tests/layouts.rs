@@ -42,6 +42,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                     | CODESHELL
                     | ORION
                     | JAIS2
+                    | JAIS
                     | NEMOTRON
                     | STABLELM
             ) {
@@ -165,6 +166,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             | CODESHELL
             | ORION
             | JAIS2
+            | JAIS
             | NEMOTRON
             | BLOOM
             | STABLELM
@@ -559,7 +561,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         }
         if matches!(
             arch,
-            GPT2 | PHI2 | PHI3 | CHATGLM | GLM4 | GPTNEOX | STARCODER | STARCODER2 | BLOOM
+            JAIS | GPT2 | PHI2 | PHI3 | CHATGLM | GLM4 | GPTNEOX | STARCODER | STARCODER2 | BLOOM
         ) {
             add("attn_norm", &[16]);
             add("attn_qkv", &[16, 32]);
@@ -579,6 +581,9 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 ],
             );
             add("ffn_down", &[40, 16]);
+            if arch == JAIS {
+                add("ffn_gate", &[16, 40]);
+            }
             if arch == GLM4 {
                 add("post_attention_norm", &[16]);
                 add("post_ffw_norm", &[16]);
@@ -595,11 +600,14 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                     ("ffn_norm", 16),
                 ] {
                     if n != "ffn_norm"
-                        || matches!(arch, GPT2 | GPTNEOX | STARCODER | STARCODER2 | BLOOM)
+                        || matches!(arch, JAIS | GPT2 | GPTNEOX | STARCODER | STARCODER2 | BLOOM)
                     {
                         weights.push((format!("blk.{i}.{n}.bias"), vec![size]))
                     }
                 }
+            }
+            if arch == JAIS {
+                weights.push((format!("blk.{i}.ffn_gate.bias"), vec![40]));
             }
             continue;
         }
@@ -915,6 +923,9 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         }
         add("ffn_up", &[16, 40]);
         add("ffn_down", &[40, 16]);
+        if arch == PANGU_EMBED {
+            weights.push((format!("blk.{i}.attn_output.bias"), vec![16]));
+        }
         if matches!(arch, ORION | NEMOTRON | JAIS2 | CODESHELL) {
             for (name, size) in [
                 ("attn_norm", 16),
@@ -978,6 +989,7 @@ fn dense_variants() -> Result<()> {
         (GEMMA, "blk.0.ffn_gate.weight"),
         (GEMMA2, "blk.0.post_ffw_norm.weight"),
         (GEMMA3, "blk.0.attn_q_norm.weight"),
+        (LLAMA_EMBED, "blk.0.ffn_gate.weight"),
         (GEMMA_EMBEDDING, "attention.sliding_window"),
         (OLMO, "attention.layer_norm_epsilon"),
         (OLMO2, "blk.0.post_attention_norm.weight"),
@@ -1009,7 +1021,7 @@ fn dense_variants() -> Result<()> {
         assert!(err.to_string().contains(required), "{arch:?} {err}");
         let mut data = vec![];
         model.save(&mut data)?;
-        if arch == GEMMA_EMBEDDING {
+        if matches!(arch, GEMMA_EMBEDDING | LLAMA_EMBED) {
             let m = Model::load_from_reader(data.as_slice(), Default::default())?;
             let mut c = vexa_llama_rs::Context::new(&m, Default::default())?;
             let mut b = vexa_llama_rs::BatchExt::prompt(&[1, 2], 0);
@@ -1084,6 +1096,8 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        JAIS,
+        PANGU_EMBED,
         CLOVER_MOE,
         FLINT,
         COHERE2MOE,
@@ -2812,5 +2826,40 @@ fn clover_schedule() -> Result<()> {
     }
     assert!(run(4, None, 15, true).is_err());
     assert!(run(4, Some(vec![true, false]), 16, true).is_err());
+    Ok(())
+}
+
+#[test]
+fn jais_attention_bias() -> Result<()> {
+    let run = |bias, omit| {
+        reload_fixture(
+            JAIS,
+            3,
+            vec![("attention.max_alibi_bias", Value::F32(bias))],
+            omit,
+        )?
+        .logits(&[1, 2, 3, 4], false)
+    };
+    assert_ne!(run(0., "-")?, run(8., "-")?);
+    assert!(run(-1., "-").is_err());
+    assert!(run(8., "blk.0.ffn_gate.bias").is_err());
+    Ok(())
+}
+
+#[test]
+fn pangu_projection_bias() -> Result<()> {
+    assert!(reload_fixture(PANGU_EMBED, 2, vec![], "blk.0.attn_output.bias").is_err());
+    let mut bytes = vec![];
+    fixture(PANGU_EMBED, 2, vec![], "-")?.save(&mut bytes)?;
+    let run =
+        |data: &[u8]| Model::load_from_reader(data, Default::default())?.logits(&[1, 2, 3], false);
+    let base = run(&bytes)?;
+    let mut file = gguf::Model::parse(&bytes)?;
+    file.tensors
+        .iter_mut()
+        .find(|t| t.name == "blk.0.attn_output.bias")
+        .unwrap()
+        .data = &[0; 64];
+    assert_ne!(base, run(&file.encode()?)?);
     Ok(())
 }

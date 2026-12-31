@@ -327,6 +327,7 @@ impl CpuGraph {
                         | Arch::COMMAND_R
                         | Arch::COHERE2
                         | Arch::JAIS2
+                        | Arch::JAIS
                         | Arch::NEMOTRON
                         | Arch::BLOOM
                         | Arch::STABLELM
@@ -518,8 +519,10 @@ impl CpuGraph {
         }
         let gemma = post || arch == Arch::GEMMA;
         let dense = if gemma && !four
-            || matches!(arch, Arch::GEMMA_EMBEDDING | Arch::OLMO2 | Arch::SMOLLM3)
-        {
+            || matches!(
+                arch,
+                Arch::GEMMA_EMBEDDING | Arch::LLAMA_EMBED | Arch::OLMO2 | Arch::SMOLLM3
+            ) {
             crate::model::dense::validate(f, arch, vocab)?
         } else {
             vec![]
@@ -566,7 +569,17 @@ impl CpuGraph {
         } else {
             attn_cap
         };
-        let scale = if grok {
+        // mirrors: src/models/jais.cpp and src/models/llama-embed.cpp
+        if arch == Arch::LLAMA_EMBED
+            && (int("expert_count", 0, 0)? != 0 || int("attention.causal", 0, 0)? != 0)
+        {
+            return Err(bad("expected dense bidirectional Llama Embed"));
+        }
+        let scale = if arch == Arch::JAIS {
+            (width as f32).recip()
+        } else if arch == Arch::LLAMA_EMBED {
+            float("attention.scale", (width as f32).sqrt().recip())?
+        } else if grok {
             float("attention.output_scale", 0.088388346)?
         } else if four {
             1.
@@ -1521,7 +1534,7 @@ impl CpuGraph {
                 || arch == Arch::BAICHUAN && count == 40
             {
                 8.
-            } else if arch == Arch::MPT {
+            } else if matches!(arch, Arch::MPT | Arch::JAIS) {
                 limit("attention.max_alibi_bias")?
             } else {
                 0.
@@ -1625,6 +1638,7 @@ impl CpuGraph {
                     | Arch::COMMAND_R
                     | Arch::COHERE2
                     | Arch::JAIS2
+                    | Arch::JAIS
                     | Arch::NEMOTRON
                     | Arch::BLOOM
                     | Arch::STABLELM
@@ -1681,6 +1695,7 @@ impl CpuGraph {
         if matches!(
             self.arch,
             Arch::GPT2
+                | Arch::JAIS
                 | Arch::JAMBA
                 | Arch::NEMOTRON_H
                 | Arch::NEMOTRON_H_MOE
@@ -1747,6 +1762,7 @@ impl CpuGraph {
                     self.arch,
                     Arch::BAILINGMOE
                         | Arch::LLAMA
+                        | Arch::LLAMA_EMBED
                         | Arch::LLAMA4
                         | Arch::NEO_BERT
                         | Arch::DECI

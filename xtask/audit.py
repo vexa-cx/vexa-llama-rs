@@ -42,6 +42,8 @@ enc = re.findall(r'\(([A-Z][A-Z_0-9]+), "', fixtures("encoders.rs", "encoder_lay
 layouts = (llama / "tests/layouts.rs").read_text().split("fn dense_variants()", 1)[1]
 if "(GEMMA_EMBEDDING," in layouts and "c.encode(&b)?" in layouts:
     enc.append("GEMMA_EMBEDDING")
+if "(LLAMA_EMBED," in layouts and "c.encode(&b)?" in layouts:
+    enc.append("LLAMA_EMBED")
 decision = layouts.split("fn decision_head()", 1)[1].split("#[test]", 1)[0]
 heads = ["VLLM_DECISION2"] if "VLLM_DECISION2" in decision and ".decision_scores(" in decision else []
 require(Counter(active) == Counter(dec + enc + heads),

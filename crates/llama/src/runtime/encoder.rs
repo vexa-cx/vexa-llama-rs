@@ -14,13 +14,17 @@ pub(super) fn gelu_erf(x: f32) -> f32 {
 }
 impl CpuGraph {
     pub(crate) fn is_encoder(&self) -> bool {
-        crate::model::bert::supports(self.arch) || self.arch == GEMMA_EMBEDDING
+        crate::model::bert::supports(self.arch)
+            || matches!(self.arch, GEMMA_EMBEDDING | LLAMA_EMBED)
     }
     pub(crate) fn limit(&self) -> usize {
         self.context
     }
     fn enc_norm(&self, key: &str, mut x: Vec<f32>) -> Result<Vec<f32>> {
-        if !matches!(self.arch, NEO_BERT | EUROBERT | GEMMA_EMBEDDING) {
+        if !matches!(
+            self.arch,
+            NEO_BERT | EUROBERT | GEMMA_EMBEDDING | LLAMA_EMBED
+        ) {
             let mean = x.iter().sum::<f32>() / x.len() as f32;
             for a in &mut x {
                 *a -= mean
@@ -41,7 +45,7 @@ impl CpuGraph {
         let d = self.w.get("token_embd.weight")?.dims[0];
         let pre = matches!(
             self.arch,
-            MODERN_BERT | NEO_BERT | EUROBERT | GEMMA_EMBEDDING
+            MODERN_BERT | NEO_BERT | EUROBERT | GEMMA_EMBEDDING | LLAMA_EMBED
         );
         let mut hidden = vec![];
         for &(pos, input) in rows {
@@ -211,7 +215,7 @@ impl CpuGraph {
         let mut up = self.w.linear(&format!("{p}.ffn_up"), x, None)?;
         let n = self.w.get(&format!("{p}.ffn_down.weight"))?.dims[0];
         let activation = |v: f32| match self.arch {
-            NEO_BERT | EUROBERT | NOMIC_BERT => v / (1. + (-v).exp()),
+            LLAMA_EMBED | NEO_BERT | EUROBERT | NOMIC_BERT => v / (1. + (-v).exp()),
             MODERN_BERT => gelu_erf(v),
             _ => gelu(v),
         };

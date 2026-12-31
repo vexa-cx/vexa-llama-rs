@@ -2109,7 +2109,7 @@
 | `src/models/inkling2-loop.cpp` | `llama` | todo |
 | `src/models/inkling2.cpp` | `llama` | todo |
 | `src/models/internlm2.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
-| `src/models/jais.cpp` | `llama` | todo |
+| `src/models/jais.cpp` | `llama` | partial — jais_attention_bias, grouped_query_forward |
 | `src/models/jais2.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/jamba.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/jina-bert-v2.cpp` | `llama` | partial — encoder_layouts (bidirectional forward and rank) |
@@ -2128,7 +2128,7 @@
 | `src/models/limite.cpp` | `llama` | todo |
 | `src/models/llada-moe.cpp` | `llama` | todo |
 | `src/models/llada.cpp` | `llama` | todo |
-| `src/models/llama-embed.cpp` | `llama` | todo |
+| `src/models/llama-embed.cpp` | `llama` | partial — dense_variants |
 | `src/models/llama.cpp` | `llama` | partial — single_llama_layer, dense_rope, dense_layers, dense_missing, golden_generation, quantized_generation, incremental_reference, grouped_query_forward |
 | `src/models/llama4.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/maincoder.cpp` | `llama` | todo |
@@ -2169,7 +2169,7 @@
 | `src/models/openelm.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/orion.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/paddleocr.cpp` | `llama` | partial — grouped_query_forward |
-| `src/models/pangu-embed.cpp` | `llama` | todo |
+| `src/models/pangu-embed.cpp` | `llama` | partial — pangu_projection_bias, grouped_query_forward |
 | `src/models/phi2.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/phi3.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/phimoe.cpp` | `llama` | partial — grouped_query_forward, expert_mass |

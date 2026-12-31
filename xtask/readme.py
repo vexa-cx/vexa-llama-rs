@@ -8,7 +8,7 @@ src = root / "crates/llama/src"
 names = dict(re.findall(r'(?m)^(\w+)=>"([^"]+)"', (src / "arch.rs").read_text()))
 active = set(re.findall(r"Arch::(\w+) => Ok\(CpuGraph::build\)", (src / "dispatch.rs").read_text()))
 assert len(names) == 188 and active <= names.keys()
-enc = {key for key in active if "BERT" in key or key == "GEMMA_EMBEDDING"}
+enc = {key for key in active if "BERT" in key or key in {"GEMMA_EMBEDDING","LLAMA_EMBED"}}
 heads = {"VLLM_DECISION2"}
 dec = active - enc - heads
 pending = names.keys() - active
