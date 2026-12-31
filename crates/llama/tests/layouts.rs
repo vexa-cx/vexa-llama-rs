@@ -15,7 +15,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         ("attention.head_count", Value::U32(2)),
         (
             "attention.head_count_kv",
-            Value::U32(if matches!(arch, OLMOE | DEEPSEEK2OCR | MINICPM3) {
+            Value::U32(if matches!(arch, OLMOE | DEEPSEEK2OCR | MINICPM3 | PLM) {
                 2
             } else {
                 1
@@ -81,6 +81,15 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             Value::Array(4, (0..layers).map(|i| Value::U32(2 * (i % 2))).collect()),
         ));
     }
+    if arch == SPARK2_5 {
+        fields.retain(|(n, _)| *n != "attention.head_count");
+        fields.push((
+            "attention.head_count",
+            Value::Array(4, [2, 3, 2, 3].into_iter().map(Value::U32).collect()),
+        ));
+        fields.push(("attention.key_length", Value::U32(8)));
+        fields.push(("attention.value_length", Value::U32(8)));
+    }
     fields.extend(extra);
     let keys: Vec<_> = fields
         .iter()
@@ -108,7 +117,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
     }
     if matches!(arch, LFM2 | LFM2MOE) {
         weights.push(("token_embd_norm.weight".into(), vec![16]));
-    } else if arch != OLMO {
+    } else if !matches!(arch, OLMO | TALKIE) {
         weights.push(("output_norm.weight".into(), vec![16]))
     }
     if matches!(
@@ -117,6 +126,11 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             | EXAONE_MOE
             | STEP35
             | MIMO2
+            | MAPLE
+            | ERGO
+            | MAION_CODER
+            | BIENENELFE1
+            | KOLIBRI1
             | MELLUM
             | LAGUNA
             | FLINT
@@ -134,6 +148,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             | OLMOE
             | PLAMO
             | OLMO2
+            | TALKIE
             | INTERNLM2
             | QWEN2MOE
             | DBRX
@@ -430,24 +445,30 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             }
             continue;
         }
-        if arch == MINICPM3 {
+        if matches!(arch, MINICPM3 | PLM) {
             add("attn_norm", &[16]);
-            add("attn_q_a", &[16, 6]);
-            add("attn_q_a_norm", &[6]);
-            add("attn_q_b", &[6, 16]);
+            if arch == PLM {
+                add("attn_q", &[16, 16]);
+            } else {
+                add("attn_q_a", &[16, 6]);
+                add("attn_q_a_norm", &[6]);
+                add("attn_q_b", &[6, 16]);
+            }
             add("attn_kv_a_mqa", &[16, 10]);
             add("attn_kv_a_norm", &[6]);
             add("attn_kv_b", &[6, 18]);
             add("attn_output", &[10, 16]);
             add("ffn_norm", &[16]);
-            add("ffn_gate", &[16, 40]);
+            if arch == MINICPM3 {
+                add("ffn_gate", &[16, 40]);
+            }
             add("ffn_up", &[16, 40]);
             add("ffn_down", &[40, 16]);
             continue;
         }
         if matches!(
             arch,
-            KIMI_LINEAR | BAILINGMOE3 | DEEPSEEK2 | DEEPSEEK32 | GLM_DSA
+            KIMI_LINEAR | BAILINGMOE3 | MISTRAL4 | DEEPSEEK2 | DEEPSEEK32 | GLM_DSA
         ) {
             for n in ["attn_norm", "ffn_norm"] {
                 add(n, &[16])
@@ -700,13 +721,29 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             }
             continue;
         }
+        if arch == DOMYN_EDGE {
+            let width = if i % 2 == 0 { 6 } else { 8 };
+            add("attn_norm", &[16]);
+            add("post_attention_norm", &[16]);
+            add("attn_k_norm", &[width]);
+            add("attn_q", &[16, width * 2]);
+            add("attn_k", &[16, width]);
+            add("attn_v", &[16, width]);
+            add("attn_output", &[width * 2, 16]);
+            add("ffn_norm", &[16]);
+            add("post_ffw_norm", &[16]);
+            add("ffn_gate", &[16, 40]);
+            add("ffn_up", &[16, 40]);
+            add("ffn_down", &[40, 16]);
+            continue;
+        }
         if matches!(arch, PLAMO | COMMAND_R | COHERE2 | COHERE2MOE) {
             add("attn_norm", &[16]);
             if arch == COMMAND_R && layers >= 64 {
                 add("attn_q_norm", &[8, 2]);
                 add("attn_k_norm", &[8, 1]);
             }
-        } else if !matches!(arch, EXAONE4 | OLMO | OLMO2) {
+        } else if !matches!(arch, TALKIE | EXAONE4 | OLMO | OLMO2) {
             add("attn_norm", &[16]);
             add(
                 if matches!(arch, OPENAI_MOE | SEED_OSS | GLM4_MOE) {
@@ -716,6 +753,14 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 },
                 &[16],
             )
+        }
+        if arch == TALKIE {
+            add("attn_q_norm", &[1, 2]);
+            add("layer_output_scale", &[1]);
+        }
+        if arch == CHAMELEON {
+            add("attn_q_norm", &[8, 2]);
+            add("attn_k_norm", &[8, 1]);
         }
         if matches!(arch, GEMMA2 | GEMMA3 | EXAONE4 | GEMMA_EMBEDDING | OLMO2) {
             add("post_attention_norm", &[16]);
@@ -738,8 +783,14 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 | BAILINGMOE2
                 | OLMO2
                 | QWEN3
+                | MAINCODER
                 | VLLM_DECISION2
                 | MELLUM
+                | MAPLE
+                | ERGO
+                | MAION_CODER
+                | BIENENELFE1
+                | KOLIBRI1
                 | QWEN3MOE
                 | LLADA_MOE
                 | QWEN3TTS
@@ -772,11 +823,73 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         } else if matches!(arch, INTERNLM2 | GRANITE_SWITCH | OPENELM) {
             add("attn_qkv", &[16, 32])
         } else {
-            add("attn_q", &[16, 16]);
+            add(
+                "attn_q",
+                &[
+                    16,
+                    if arch == SPARK2_5 && i % 2 == 1 {
+                        24
+                    } else {
+                        16
+                    },
+                ],
+            );
             add("attn_k", &[16, 8]);
             add("attn_v", &[16, 8]);
         }
-        add("attn_output", &[if arch == MIMO2 { 12 } else { 16 }, 16]);
+        add(
+            "attn_output",
+            &[
+                if arch == MIMO2 {
+                    12
+                } else if arch == SPARK2_5 && i % 2 == 1 {
+                    24
+                } else {
+                    16
+                },
+                16,
+            ],
+        );
+        if arch == SPARK2_5 {
+            add("attn_gate", &[16, 2 + i as u64 % 2]);
+        }
+        if arch == ERGO {
+            for key in [
+                "attn_resid_scale",
+                "ffn_resid_scale",
+                "post_attention_norm",
+                "post_ffw_norm",
+            ] {
+                add(key, &[16]);
+            }
+            if i == 0 {
+                add("ffn_up", &[16, 40]);
+                add("ffn_down", &[40, 16]);
+            } else {
+                add("ffn_gate_inp", &[16, 4]);
+                add("ffn_up_exps", &[16, 20, 4]);
+                add("ffn_down_exps", &[20, 16, 4]);
+                add("ffn_post_exp_norm", &[16, 4]);
+                add("ffn_up_shexp", &[16, 32]);
+                add("ffn_down_shexp", &[32, 16]);
+                add("ffn_post_shexp_norm", &[16]);
+                weights.push((format!("blk.{i}.exp_probs_b.bias"), vec![4]));
+            }
+            continue;
+        }
+        if arch == MAION_CODER {
+            add("post_attention_norm", &[16]);
+            add("post_ffw_norm", &[16]);
+            if i % 2 == 1 {
+                add("ffn_gate_inp", &[16, 4]);
+                add("ffn_latent_down", &[16, 6]);
+                add("ffn_latent_up", &[6, 16]);
+                add("ffn_gate_exps", &[6, 20, 4]);
+                add("ffn_up_exps", &[6, 20, 4]);
+                add("ffn_down_exps", &[20, 6, 4]);
+                continue;
+            }
+        }
         if matches!(arch, STEP35 | MIMO2) && i % 2 == 1 {
             add("ffn_gate_inp", &[16, 4]);
             add("ffn_gate_exps", &[16, 20, 4]);
@@ -888,9 +1001,25 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         }
         if matches!(
             arch,
-            OPENAI_MOE | MINIMAX_M2 | SMALLTHINKER | MELLUM | LLADA_MOE | QWEN3MOE | QWEN3VLMOE
+            OPENAI_MOE
+                | MINIMAX_M2
+                | SMALLTHINKER
+                | MELLUM
+                | LLADA_MOE
+                | MAPLE
+                | BIENENELFE1
+                | KOLIBRI1
+                | QWEN3MOE
+                | QWEN3VLMOE
         ) || arch == LLAMA4 && i % 2 == 1
         {
+            if matches!(arch, BIENENELFE1 | KOLIBRI1) {
+                add("post_attention_norm", &[16]);
+                add("post_ffw_norm", &[16]);
+                add("ffn_gate_shexp", &[16, 32]);
+                add("ffn_up_shexp", &[16, 32]);
+                add("ffn_down_shexp", &[32, 16]);
+            }
             if arch == LLAMA4 {
                 add("ffn_gate_shexp", &[16, 20]);
                 add("ffn_up_shexp", &[16, 20]);
@@ -900,7 +1029,9 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             add("ffn_gate_exps", &[16, 20, 4]);
             add("ffn_up_exps", &[16, 20, 4]);
             add("ffn_down_exps", &[20, 16, 4]);
-            if arch == MINIMAX_M2 {
+            if matches!(arch, BIENENELFE1 | KOLIBRI1) {
+                weights.push((format!("blk.{i}.exp_probs_b.bias"), vec![4]));
+            } else if arch == MINIMAX_M2 {
                 add("attn_q_norm", &[16]);
                 add("attn_k_norm", &[8]);
                 weights.push((format!("blk.{i}.exp_probs_b.bias"), vec![4]));
@@ -1100,6 +1231,19 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        MISTRAL4,
+        SPARK2_5,
+        ERGO,
+        MAION_CODER,
+        DOMYN_EDGE,
+        BIENENELFE1,
+        KOLIBRI1,
+        MAPLE,
+        PLM,
+        CHAMELEON,
+        TALKIE,
+        MAINCODER,
+        NANBEIGE,
         JAIS,
         PANGU_EMBED,
         CLOVER_MOE,
@@ -1211,7 +1355,7 @@ fn grouped_query_forward() -> Result<()> {
         GPTNEOX,
         MPT,
     ] {
-        let extra = if matches!(arch, QWEN35 | CLOVER_MOE | QWEN35MOE | QWEN3NEXT) {
+        let mut extra = if matches!(arch, QWEN35 | CLOVER_MOE | QWEN35MOE | QWEN3NEXT) {
             vec![
                 ("ssm.conv_kernel", Value::U32(3)),
                 ("ssm.inner_size", Value::U32(16)),
@@ -1236,7 +1380,24 @@ fn grouped_query_forward() -> Result<()> {
         } else {
             vec![]
         };
-        let mut extra = extra;
+        if arch == SPARK2_5 {
+            extra = spark_fields(vec![1, 0, 1, 0], 2, 500.);
+        }
+        if arch == ERGO {
+            extra = ergo_fields(1, 0);
+        }
+        if arch == MAION_CODER {
+            extra = maion_fields(2, 6, 2);
+        }
+        if arch == DOMYN_EDGE {
+            extra = domyn_fields(4, 2, vec![1, 0, 0, 1]);
+        }
+        if matches!(arch, BIENENELFE1 | KOLIBRI1) {
+            extra = bienenelfe_fields(1, 2, true);
+        }
+        if arch == MAPLE {
+            extra = maple_fields(vec![1, 0, 1, 0], 0.5);
+        }
         if matches!(arch, LFM2 | LFM2MOE | LFM3) {
             extra.extend(liquid_fields(arch));
         }
@@ -1279,12 +1440,14 @@ fn grouped_query_forward() -> Result<()> {
         }
         if matches!(
             arch,
-            KIMI_LINEAR | BAILINGMOE3 | DEEPSEEK2 | DEEPSEEK32 | GLM_DSA
+            KIMI_LINEAR | BAILINGMOE3 | MISTRAL4 | DEEPSEEK2 | DEEPSEEK32 | GLM_DSA
         ) {
             extra.extend(latent_fields(arch));
-        } else if arch == MINICPM3 {
+        } else if matches!(arch, MINICPM3 | PLM) {
+            if arch == MINICPM3 {
+                extra.push(("attention.q_lora_rank", Value::U32(6)));
+            }
             extra.extend([
-                ("attention.q_lora_rank", Value::U32(6)),
                 ("attention.kv_lora_rank", Value::U32(6)),
                 ("attention.value_length", Value::U32(5)),
                 ("rope.dimension_count", Value::U32(4)),
@@ -1319,7 +1482,7 @@ fn grouped_query_forward() -> Result<()> {
                 ("expert_used_count", Value::U32(2)),
             ]);
         }
-        if matches!(arch, COMMAND_R | COHERE2 | COHERE2MOE) {
+        if matches!(arch, TALKIE | COMMAND_R | COHERE2 | COHERE2MOE) {
             extra.push(("logit_scale", Value::F32(0.5)));
         }
         if matches!(arch, COHERE2 | COHERE2MOE) {
@@ -3034,5 +3197,393 @@ fn diffusion_shift_override() -> Result<()> {
         model.diffusion_generate(&[1, 3], 127, 1, 1, Blocks(1), 0.)?,
         [best]
     );
+    Ok(())
+}
+
+#[test]
+fn nanbeige_shared_layers() -> Result<()> {
+    let build = |loops, skip| {
+        reload_fixture(
+            NANBEIGE,
+            2,
+            vec![
+                ("num_loops", Value::U32(loops)),
+                ("skip_loop_final_norm", Value::Bool(skip)),
+            ],
+            "-",
+        )
+    };
+    let ids = [1, 3, 7, 9];
+    let shared = build(2, true)?;
+    let base = shared.logits(&ids, false)?;
+    assert_ne!(base, build(2, false)?.logits(&ids, false)?);
+    assert_ne!(base, build(1, true)?.logits(&ids, false)?);
+    for n in [0, 257, u32::MAX] {
+        assert!(build(n, true).is_err());
+    }
+    // Explicitly duplicate the first two layers as a four-layer reference.
+    let mut bytes = vec![];
+    fixture(NANBEIGE, 4, vec![], "-")?.save(&mut bytes)?;
+    let mut file = gguf::Model::parse(&bytes)?;
+    let source: std::collections::HashMap<_, _> =
+        file.tensors.iter().map(|t| (t.name, t.data)).collect();
+    for t in &mut file.tensors {
+        for (dst, src) in [("blk.2.", "blk.0."), ("blk.3.", "blk.1.")] {
+            if let Some(key) = t.name.strip_prefix(dst) {
+                t.data = source[format!("{src}{key}").as_str()];
+            }
+        }
+    }
+    let unrolled = Model::load_from_reader(file.encode()?.as_slice(), Default::default())?;
+    assert_eq!(base, unrolled.logits(&ids, false)?);
+    let mut s = shared.session(false)?;
+    s.extend(&ids)?;
+    s.truncate(2);
+    assert_eq!(s.extend(&ids[2..])?, base);
+    Ok(())
+}
+
+#[test]
+fn maincoder_rotary_norm() -> Result<()> {
+    let run = |omit| reload_fixture(MAINCODER, 2, vec![], omit)?.logits(&[1, 2, 3], false);
+    run("-")?;
+    for key in ["blk.0.attn_q_norm.weight", "blk.1.attn_k_norm.weight"] {
+        assert!(run(key).is_err());
+    }
+    assert!(
+        reload_fixture(
+            MAINCODER,
+            2,
+            vec![("rope.dimension_count", Value::U32(4))],
+            "-"
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn chameleon_text_head() -> Result<()> {
+    let run = |swin, bias| {
+        let mut bytes = vec![];
+        fixture(CHAMELEON, 2, vec![("swin_norm", Value::Bool(swin))], "-")?.save(&mut bytes)?;
+        let mut file = gguf::Model::parse(&bytes)?;
+        let shift = 0.25f32.to_le_bytes().repeat(16);
+        if bias {
+            file.tensors.push(Tensor {
+                name: "blk.0.attn_q_norm.bias",
+                dims: vec![8, 2],
+                dtype: 0,
+                data: &shift,
+            });
+        }
+        Model::load_from_reader(file.encode()?.as_slice(), Default::default())?
+            .logits(&[1, 2, 3], false)
+    };
+    let base = run(false, false)?;
+    assert!(base[..4].iter().all(|x| *x > f32::MIN));
+    assert!(base[4..].iter().all(|x| *x == f32::MIN));
+    assert_ne!(base, run(true, false)?);
+    assert_ne!(base, run(false, true)?);
+    Ok(())
+}
+
+#[test]
+fn talkie_embedding_skip() -> Result<()> {
+    let run = |scale, zero: &str| {
+        let mut bytes = vec![];
+        fixture(TALKIE, 2, vec![("logit_scale", Value::F32(scale))], "-")?.save(&mut bytes)?;
+        let mut file = gguf::Model::parse(&bytes)?;
+        let zeros = [0u8; 8];
+        if !zero.is_empty() {
+            let t = file.tensors.iter_mut().find(|t| t.name == zero).unwrap();
+            t.data = &zeros[..t.data.len()];
+        }
+        Model::load_from_reader(file.encode()?.as_slice(), Default::default())?
+            .logits(&[1, 2, 3], false)
+    };
+    let base = run(1., "")?;
+    assert_ne!(base, run(1., "blk.0.layer_output_scale.weight")?);
+    assert_ne!(base, run(1., "blk.0.attn_q_norm.weight")?);
+    for (x, y) in base.iter().zip(run(0.5, "")?) {
+        assert_eq!(x * 0.5, y);
+    }
+    Ok(())
+}
+
+#[test]
+fn plm_projection() -> Result<()> {
+    let run = |rank, value, rot, omit| {
+        reload_fixture(
+            PLM,
+            4,
+            vec![
+                ("attention.kv_lora_rank", Value::U32(rank)),
+                ("attention.value_length", Value::U32(value)),
+                ("rope.dimension_count", Value::U32(rot)),
+            ],
+            omit,
+        )?
+        .logits(&[2, 3, 7], false)
+    };
+    assert!(run(6, 5, 4, "-")?.iter().all(|v| v.is_finite()));
+    assert!(run(5, 5, 4, "-").is_err());
+    assert!(run(6, 6, 4, "-").is_err());
+    assert!(run(6, 5, 8, "-").is_err());
+    assert!(run(6, 5, 4, "blk.0.attn_q.weight").is_err());
+    Ok(())
+}
+
+fn maple_fields(mask: Vec<u32>, limit: f32) -> Vec<(&'static str, Value<'static>)> {
+    vec![
+        ("expert_count", Value::U32(4)),
+        ("expert_used_count", Value::U32(2)),
+        (
+            "expert_feed_forward_length",
+            Value::Array(4, (0..4).map(|_| Value::U32(20)).collect()),
+        ),
+        ("attention.sliding_window", Value::U32(2)),
+        (
+            "attention.sliding_window_pattern",
+            Value::Array(4, mask.into_iter().map(Value::U32).collect()),
+        ),
+        (
+            "swiglu_clamp_exp",
+            Value::Array(6, (0..4).map(|_| Value::F32(limit)).collect()),
+        ),
+    ]
+}
+#[test]
+fn maple_local_attention() -> Result<()> {
+    let run = |mask, limit| {
+        reload_fixture(MAPLE, 4, maple_fields(mask, limit), "-")?.logits(&[2, 3, 7, 9], false)
+    };
+    let mixed = run(vec![1, 0, 1, 0], 0.5)?;
+    assert_ne!(mixed, run(vec![0; 4], 0.5)?);
+    assert_ne!(mixed, run(vec![1; 4], 0.5)?);
+    assert_ne!(mixed, run(vec![1, 0, 1, 0], 0.)?);
+    assert!(run(vec![1; 3], 0.).is_err());
+    assert!(run(vec![2; 4], 0.).is_err());
+    assert!(run(vec![1; 4], f32::NAN).is_err());
+    Ok(())
+}
+
+fn bienenelfe_fields(shared: u32, gating: u32, norm: bool) -> Vec<(&'static str, Value<'static>)> {
+    let mut fields = maple_fields(vec![1, 0, 1, 0], 0.);
+    fields.retain(|(k, _)| *k != "swiglu_clamp_exp");
+    fields.extend([
+        ("expert_shared_count", Value::U32(shared)),
+        ("expert_shared_feed_forward_length", Value::U32(32)),
+        ("expert_gating_func", Value::U32(gating)),
+        ("expert_weights_norm", Value::Bool(norm)),
+    ]);
+    fields
+}
+
+#[test]
+fn bienenelfe_routing() -> Result<()> {
+    let run = |arch, shared, gating, norm, bias: [f32; 4]| {
+        let mut bytes = vec![];
+        fixture(arch, 4, bienenelfe_fields(shared, gating, norm), "-")?.save(&mut bytes)?;
+        let mut file = gguf::Model::parse(&bytes)?;
+        let values: Vec<_> = bias.into_iter().flat_map(f32::to_le_bytes).collect();
+        file.tensors
+            .iter_mut()
+            .find(|t| t.name == "blk.1.exp_probs_b.bias")
+            .unwrap()
+            .data = &values;
+        Model::load_from_reader(file.encode()?.as_slice(), Default::default())?
+            .logits(&[2, 3, 7, 9], false)
+    };
+    let bias = [100., 80., 0., 0.];
+    let a = run(BIENENELFE1, 1, 2, true, bias)?;
+    assert_eq!(a, run(KOLIBRI1, 1, 2, true, bias)?);
+    assert_eq!(a, run(BIENENELFE1, 1, 2, true, [200., 90., 0., 0.])?);
+    assert_ne!(a, run(BIENENELFE1, 1, 2, true, [0., 0., 100., 80.])?);
+    assert_ne!(a, run(KOLIBRI1, 1, 1, true, bias)?);
+    assert_ne!(a, run(KOLIBRI1, 1, 2, false, bias)?);
+    assert!(run(KOLIBRI1, 2, 2, true, bias).is_err());
+    assert!(run(BIENENELFE1, 1, 3, true, bias).is_err());
+    Ok(())
+}
+
+fn domyn_fields(rot: u32, window: u32, mask: Vec<u32>) -> Vec<(&'static str, Value<'static>)> {
+    vec![
+        ("attention.sliding_window", Value::U32(window)),
+        (
+            "attention.sliding_window_pattern",
+            Value::Array(4, [1, 0, 1, 0].into_iter().map(Value::U32).collect()),
+        ),
+        (
+            "attention.rope_pattern",
+            Value::Array(4, mask.into_iter().map(Value::U32).collect()),
+        ),
+        ("attention.key_length_swa", Value::U32(6)),
+        ("attention.value_length_swa", Value::U32(6)),
+        ("rope.dimension_count_swa", Value::U32(rot)),
+    ]
+}
+#[test]
+fn domyn_independent_masks() -> Result<()> {
+    let run = |rot, window, mask| {
+        reload_fixture(DOMYN_EDGE, 4, domyn_fields(rot, window, mask), "-")?
+            .logits(&[2, 3, 7, 9], false)
+    };
+    let mixed = run(4, 2, vec![1, 0, 0, 1])?;
+    assert_ne!(mixed, run(4, 2, vec![0, 0, 0, 1])?);
+    assert_ne!(mixed, run(4, 2, vec![1, 0, 0, 0])?);
+    assert_ne!(mixed, run(4, 4, vec![1, 0, 0, 1])?);
+    assert_ne!(mixed, run(6, 2, vec![1, 0, 0, 1])?);
+    for rot in [0, 3, 8] {
+        assert!(run(rot, 2, vec![1; 4]).is_err());
+    }
+    assert!(run(4, 0, vec![1; 4]).is_err());
+    assert!(run(4, 2, vec![1; 3]).is_err());
+    assert!(run(4, 2, vec![2; 4]).is_err());
+    Ok(())
+}
+
+fn maion_fields(step: u32, latent: u32, active: u32) -> Vec<(&'static str, Value<'static>)> {
+    let mut fields = maple_fields(vec![1, 0, 0, 1], 0.);
+    fields.retain(|(k, _)| {
+        !matches!(
+            *k,
+            "swiglu_clamp_exp" | "expert_used_count" | "expert_feed_forward_length"
+        )
+    });
+    fields.extend([
+        ("interleave_moe_layer_step", Value::U32(step)),
+        ("moe_latent_size", Value::U32(latent)),
+        (
+            "expert_used_count",
+            Value::Array(4, [0, 1, 0, active].into_iter().map(Value::U32).collect()),
+        ),
+        (
+            "expert_feed_forward_length",
+            Value::Array(4, [0, 20, 0, 20].into_iter().map(Value::U32).collect()),
+        ),
+    ]);
+    fields
+}
+
+#[test]
+fn maion_latent_routing() -> Result<()> {
+    let run = |step, latent, active, omit| {
+        reload_fixture(MAION_CODER, 4, maion_fields(step, latent, active), omit)?
+            .logits(&[2, 3, 7, 9], false)
+    };
+    assert_ne!(run(2, 6, 2, "-")?, run(2, 6, 1, "-")?);
+    for (step, latent, active) in [
+        (0, 6, 2),
+        (3, 6, 2),
+        (2, 0, 2),
+        (2, 8, 2),
+        (2, 6, 0),
+        (2, 6, 5),
+    ] {
+        assert!(run(step, latent, active, "-").is_err());
+    }
+    for key in [
+        "blk.1.ffn_latent_down.weight",
+        "blk.3.ffn_latent_up.weight",
+        "blk.0.ffn_gate.weight",
+        "blk.1.ffn_gate_inp.weight",
+    ] {
+        assert!(run(2, 6, 2, key).is_err());
+    }
+    Ok(())
+}
+
+fn ergo_fields(lead: u32, gate: u32) -> Vec<(&'static str, Value<'static>)> {
+    vec![
+        ("leading_dense_block_count", Value::U32(lead)),
+        ("expert_count", Value::U32(4)),
+        ("expert_used_count", Value::U32(2)),
+        ("expert_feed_forward_length", Value::U32(20)),
+        ("expert_shared_feed_forward_length", Value::U32(32)),
+        ("expert_gating_func", Value::U32(gate)),
+        ("expert_weights_scale", Value::F32(1.5)),
+        ("expert_weights_norm", Value::Bool(true)),
+        ("attention.sliding_window", Value::U32(2)),
+    ]
+}
+#[test]
+fn ergo_expert_norms() -> Result<()> {
+    let run = |lead, gate, zero: &str, period: Option<u32>| {
+        let mut fields = ergo_fields(lead, gate);
+        if let Some(n) = period {
+            fields.push(("attention.sliding_window_pattern", Value::U32(n)));
+        }
+        let mut bytes = vec![];
+        fixture(ERGO, 4, fields, "-")?.save(&mut bytes)?;
+        let mut file = gguf::Model::parse(&bytes)?;
+        let zeros;
+        if !zero.is_empty() {
+            let tensor = file.tensors.iter_mut().find(|t| t.name == zero).unwrap();
+            zeros = vec![0; tensor.data.len()];
+            tensor.data = &zeros;
+        }
+        Model::load_from_reader(file.encode()?.as_slice(), Default::default())?
+            .logits(&[2, 3, 7, 9], false)
+    };
+    let a = run(1, 0, "", None)?;
+    assert_eq!(a, run(1, 2, "", Some(4))?);
+    assert_ne!(a, run(1, 1, "", None)?);
+    assert_ne!(a, run(1, 0, "", Some(2))?);
+    for name in [
+        "attn_resid_scale",
+        "ffn_resid_scale",
+        "ffn_post_exp_norm",
+        "ffn_post_shexp_norm",
+    ] {
+        assert_ne!(a, run(1, 0, &format!("blk.2.{name}.weight"), None)?);
+    }
+    assert!(run(5, 0, "", None).is_err());
+    assert!(run(2, 0, "", None).is_err());
+    Ok(())
+}
+
+fn spark_fields(mask: Vec<u32>, window: u32, base: f32) -> Vec<(&'static str, Value<'static>)> {
+    vec![
+        (
+            "attention.sliding_window_pattern",
+            Value::Array(4, mask.into_iter().map(Value::U32).collect()),
+        ),
+        ("attention.sliding_window", Value::U32(window)),
+        ("rope.freq_base_swa", Value::F32(base)),
+    ]
+}
+#[test]
+fn spark_head_gates() -> Result<()> {
+    let run = |mask, window, base, omit| {
+        reload_fixture(SPARK2_5, 4, spark_fields(mask, window, base), omit)?
+            .logits(&[2, 3, 7, 9], false)
+    };
+    let mixed = run(vec![1, 0, 1, 0], 2, 500., "-")?;
+    assert_ne!(mixed, run(vec![1, 0, 1, 0], 4, 500., "-")?);
+    assert_ne!(mixed, run(vec![1, 0, 1, 0], 2, 10000., "-")?);
+    assert_eq!(
+        run(vec![0; 4], 2, 500., "-")?,
+        run(vec![0; 4], 4, 10000., "-")?
+    );
+    assert!(run(vec![1; 3], 2, 500., "-").is_err());
+    assert!(run(vec![2; 4], 2, 500., "-").is_err());
+    assert!(run(vec![1; 4], 0, 500., "-").is_err());
+    assert!(run(vec![1; 4], 2, 500., "blk.1.attn_gate.weight").is_err());
+    Ok(())
+}
+#[test]
+fn mistral4_latent_attention() -> Result<()> {
+    let run = |arch, omit| {
+        reload_fixture(arch, 4, latent_fields(arch), omit)?.logits(&[2, 3, 7, 9], false)
+    };
+    assert_eq!(run(MISTRAL4, "-")?, run(DEEPSEEK2, "-")?);
+    for name in [
+        "blk.1.attn_k_b.weight",
+        "blk.2.attn_v_b.weight",
+        "blk.0.attn_kv_a_norm.weight",
+    ] {
+        assert!(run(MISTRAL4, name).is_err());
+    }
     Ok(())
 }

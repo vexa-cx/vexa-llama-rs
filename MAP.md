@@ -2035,10 +2035,10 @@
 | `src/models/bailingmoe3.cpp` | `llama` | partial — grouped_query_forward, kda_hybrid_controls |
 | `src/models/beam.cpp` | `llama` | todo |
 | `src/models/bert.cpp` | `llama` | partial — encoder_layouts (bidirectional forward and rank) |
-| `src/models/bienenelfe1.cpp` | `llama` | todo |
+| `src/models/bienenelfe1.cpp` | `llama` | partial — grouped_query_forward, bienenelfe_routing |
 | `src/models/bitnet.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/bloom.cpp` | `llama` | partial — grouped_query_forward |
-| `src/models/chameleon.cpp` | `llama` | todo |
+| `src/models/chameleon.cpp` | `llama` | partial — chameleon_text_head, grouped_query_forward |
 | `src/models/chatglm.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/clef-omni.cpp` | `llama` | todo |
 | `src/models/clef.cpp` | `llama` | todo |
@@ -2062,13 +2062,13 @@
 | `src/models/delta-net-base.cpp` | `llama` | todo |
 | `src/models/dflash.cpp` | `llama` | todo |
 | `src/models/dflash2.cpp` | `llama` | todo |
-| `src/models/domyn-edge.cpp` | `llama` | todo |
+| `src/models/domyn-edge.cpp` | `llama` | partial — grouped_query_forward, domyn_independent_masks |
 | `src/models/dots1.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/dots3note.cpp` | `llama` | todo |
 | `src/models/dream.cpp` | `llama` | partial — diffusion_forward |
 | `src/models/dspark.cpp` | `llama` | todo |
 | `src/models/eagle3.cpp` | `llama` | todo |
-| `src/models/ergo.cpp` | `llama` | todo |
+| `src/models/ergo.cpp` | `llama` | partial — grouped_query_forward, ergo_expert_norms |
 | `src/models/ernie4-5-moe.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/ernie4-5.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/eurobert.cpp` | `llama` | partial — encoder_layouts (bidirectional forward and rank) |
@@ -2131,12 +2131,12 @@
 | `src/models/llama-embed.cpp` | `llama` | partial — dense_variants |
 | `src/models/llama.cpp` | `llama` | partial — single_llama_layer, dense_rope, dense_layers, dense_missing, golden_generation, quantized_generation, incremental_reference, grouped_query_forward |
 | `src/models/llama4.cpp` | `llama` | partial — grouped_query_forward |
-| `src/models/maincoder.cpp` | `llama` | todo |
-| `src/models/maion-coder.cpp` | `llama` | todo |
+| `src/models/maincoder.cpp` | `llama` | partial — maincoder_rotary_norm, grouped_query_forward |
+| `src/models/maion-coder.cpp` | `llama` | partial — grouped_query_forward, maion_latent_routing |
 | `src/models/mamba-base.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/mamba.cpp` | `llama` | partial — grouped_query_forward, recurrent_declarations |
 | `src/models/mamba2.cpp` | `llama` | partial — grouped_query_forward |
-| `src/models/maple.cpp` | `llama` | todo |
+| `src/models/maple.cpp` | `llama` | partial — grouped_query_forward, maple_local_attention |
 | `src/models/mellum.cpp` | `llama` | partial — grouped_query_forward, mellum_router_defaults, windowed_yarn |
 | `src/models/metis16.cpp` | `llama` | todo |
 | `src/models/mimo2.cpp` | `llama` | partial — grouped_query_forward, mimo_value_geometry |
@@ -2148,14 +2148,14 @@
 | `src/models/minimax-m3.cpp` | `llama` | partial — grouped_query_forward, minimax_sparse_replay |
 | `src/models/mistral-large4.cpp` | `llama` | todo |
 | `src/models/mistral3.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
-| `src/models/mistral4.cpp` | `llama` | todo |
+| `src/models/mistral4.cpp` | `llama` | partial — grouped_query_forward, mistral4_latent_attention |
 | `src/models/models.h` | `llama` | todo |
 | `src/models/modern-bert.cpp` | `llama` | partial — encoder_layouts (bidirectional forward and rank) |
 | `src/models/moshi.cpp` | `llama` | todo |
 | `src/models/mpt.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/muse-glimmer.cpp` | `llama` | todo |
 | `src/models/muse-spark.cpp` | `llama` | todo |
-| `src/models/nanbeige.cpp` | `llama` | todo |
+| `src/models/nanbeige.cpp` | `llama` | partial — nanbeige_shared_layers, grouped_query_forward |
 | `src/models/nemotron-h-moe.cpp` | `llama` | partial — grouped_query_forward, nemotron_expert_layout, nemotron_layer_routing |
 | `src/models/nemotron-h.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/nemotron.cpp` | `llama` | partial — grouped_query_forward |
@@ -2176,7 +2176,7 @@
 | `src/models/plamo.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/plamo2.cpp` | `llama` | todo |
 | `src/models/plamo3.cpp` | `llama` | todo |
-| `src/models/plm.cpp` | `llama` | todo |
+| `src/models/plm.cpp` | `llama` | partial — grouped_query_forward, plm_projection |
 | `src/models/pockettts.cpp` | `llama` | todo |
 | `src/models/qwen.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/qwen2.cpp` | `llama` | partial — dense_layers, dense_qwen, dense_missing, dense_variants, bad_layout_fields, grouped_query_forward |
@@ -2204,14 +2204,14 @@
 | `src/models/sensenova-u1.cpp` | `llama` | todo |
 | `src/models/smallthinker.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/smollm3.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
-| `src/models/spark2-5.cpp` | `llama` | todo |
+| `src/models/spark2-5.cpp` | `llama` | partial — grouped_query_forward, spark_head_gates |
 | `src/models/stablelm.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/starcoder.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/starcoder2.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/step35.cpp` | `llama` | partial — grouped_query_forward, step35_head_gates |
 | `src/models/t5.cpp` | `llama` | todo |
 | `src/models/t5encoder.cpp` | `llama` | todo |
-| `src/models/talkie.cpp` | `llama` | todo |
+| `src/models/talkie.cpp` | `llama` | partial — talkie_embedding_skip, grouped_query_forward |
 | `src/models/tiny-voca.cpp` | `llama` | todo |
 | `src/models/vllm-decision2.cpp` | `llama` | partial — decision_head, decision_closed_form |
 | `src/models/wavtokenizer-dec.cpp` | `llama` | todo |

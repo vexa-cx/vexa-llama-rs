@@ -71,7 +71,7 @@ def schema(name):
         if line.startswith("}"):
             if stack:
                 stack.pop()
-        single_loop = re.match(r"for\s*\(\s*(int|uint32_t) (i|il)\s*=\s*0;\s*\2\s*<\s*n_layer;", line)
+        single_loop = re.match(r"for\s*\(\s*(int|uint32_t) (i|il)\s*=\s*0;\s*\2\s*<\s*(?:n_layer|n_phys);", line)
         if line.endswith("{"):
             stack.append(bool(single_loop))
         if "create_tensor_gate_up_exps(" in line:
@@ -134,8 +134,10 @@ for variant in arch:
         'BAILINGMOE2',
         'BAILINGMOE3',
         'BERT',
+        'BIENENELFE1',
         'BITNET',
         'BLOOM',
+        'CHAMELEON',
         'CHATGLM',
         'CLOVER_MOE',
         'CODESHELL',
@@ -148,8 +150,10 @@ for variant in arch:
         'DEEPSEEK2',
         'DEEPSEEK2OCR',
         'DEEPSEEK32',
+        'DOMYN_EDGE',
         'DOTS1',
         'DREAM',
+        'ERGO',
         'ERNIE4_5',
         'ERNIE4_5_MOE',
         'EUROBERT',
@@ -184,6 +188,7 @@ for variant in arch:
         'JINA_BERT_V2',
         'JINA_BERT_V3',
         'KIMI_LINEAR',
+        'KOLIBRI1',
         'LAGUNA',
         'LFM2',
         'LFM2MOE',
@@ -193,8 +198,11 @@ for variant in arch:
         'LLAMA',
         'LLAMA4',
         'LLAMA_EMBED',
+        'MAINCODER',
+        'MAION_CODER',
         'MAMBA',
         'MAMBA2',
+        'MAPLE',
         'MELLUM',
         'MIMO2',
         'MINICPM',
@@ -203,8 +211,10 @@ for variant in arch:
         'MINIMAX_M2',
         'MINIMAX_M3',
         'MISTRAL3',
+        'MISTRAL4',
         'MODERN_BERT',
         'MPT',
+        'NANBEIGE',
         'NEMOTRON',
         'NEMOTRON_H',
         'NEMOTRON_H_MOE',
@@ -223,6 +233,7 @@ for variant in arch:
         'PHI3',
         'PHIMOE',
         'PLAMO',
+        'PLM',
         'QWEN',
         'QWEN2',
         'QWEN2MOE',
@@ -242,10 +253,12 @@ for variant in arch:
         'SEED_OSS',
         'SMALLTHINKER',
         'SMOLLM3',
+        'SPARK2_5',
         'STABLELM',
         'STARCODER',
         'STARCODER2',
         'STEP35',
+        'TALKIE',
         'VLLM_DECISION2',
         'XVERSE'
     } else (

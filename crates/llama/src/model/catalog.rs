@@ -1384,9 +1384,9 @@ pub(super) fn layout(arch:Arch)->Layout{
             keys: &["%s.attention.layer_norm_rms_epsilon", "%s.num_loops", "%s.skip_loop_final_norm"],
             required_keys: &["%s.attention.layer_norm_rms_epsilon"],
             patterns: &["blk.{i}.attn_k.bias", "blk.{i}.attn_k.weight", "blk.{i}.attn_norm.weight", "blk.{i}.attn_output.weight", "blk.{i}.attn_q.bias", "blk.{i}.attn_q.weight", "blk.{i}.attn_qkv.bias", "blk.{i}.attn_qkv.weight", "blk.{i}.attn_v.bias", "blk.{i}.attn_v.weight", "blk.{i}.ffn_down.weight", "blk.{i}.ffn_gate.weight", "blk.{i}.ffn_norm.weight", "blk.{i}.ffn_up.weight", "output.weight", "output_norm.weight", "rope_freqs.weight", "token_embd.weight"],
-            required: &["output_norm.weight", "token_embd.weight"],
+            required: &["blk.{i}.attn_norm.weight", "blk.{i}.attn_output.weight", "blk.{i}.ffn_down.weight", "blk.{i}.ffn_gate.weight", "blk.{i}.ffn_norm.weight", "blk.{i}.ffn_up.weight", "output_norm.weight", "token_embd.weight"],
             types: &[("%s.attention.layer_norm_rms_epsilon", Kind::F32)],
-            qkv: false,
+            qkv: true,
         },
         Arch::QWEN3TTS => Layout {
             keys: &["%s.attention.layer_norm_rms_epsilon", "%s.n_deepstack_layers", "%s.rope.dimension_sections"],

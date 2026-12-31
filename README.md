@@ -36,7 +36,7 @@ The [tiny model](tests/fixtures/tiny.gguf) has synthetic weights. Its repeatable
 | :--- | :--- | :--- |
 | [GGUF](crates/gguf) | **v2 and v3** | Read and write metadata, validate tensor layouts and access tensor bytes. |
 | [Tokenization](crates/llama/src/tokenizer) | **Selected vocabularies** | Encode and decode BPE, SentencePiece, WordPiece, UGM, RWKV and PLaMo 2/3 text. |
-| [Generation](crates/llama/tests/layouts.rs) | **110 decoder layouts** | Compute logits, decode incrementally, reuse cached tokens and replay a branch. |
+| [Generation](crates/llama/tests/layouts.rs) | **123 decoder layouts** | Compute logits, decode incrementally, reuse cached tokens and replay a branch. |
 | [Embeddings](crates/llama/tests/encoders.rs) | **10 encoder layouts** | Encode complete sequences, pool vectors and compare cosine similarity. |
 | [Diffusion](crates/llama/src/runtime/diffusion.rs) | **3 layouts** | Score all positions or generate a fixed-length continuation with greedy denoising. |
 | [Option scoring](crates/llama/src/runtime/decision.rs) | **Decision2** | Score multiple answers to one question in a single sequence. |
@@ -46,7 +46,7 @@ The [tiny model](tests/fixtures/tiny.gguf) has synthetic weights. Its repeatable
 | Image and audio input | **Unavailable** | Multimodal model names below cover selected text paths only. |
 
 > [!NOTE]
-> Vexa is an in-progress Rust port of llama.cpp 1.2.0. Small test models exercise **124 of 188** recognized architecture names. A passing layout test covers a specific configuration. Check your model’s tokenizer, tensor shapes and quantization before relying on its output.
+> Vexa is an in-progress Rust port of llama.cpp 1.2.0. Small test models exercise **137 of 188** recognized architecture names. A passing layout test covers a specific configuration. Check your model’s tokenizer, tensor shapes and quantization before relying on its output.
 
 ## Examples
 
@@ -113,29 +113,30 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 
 <!-- layouts -->
 <details>
-<summary><strong>CPU decoders</strong> · 110</summary>
+<summary><strong>CPU decoders</strong> · 123</summary>
 
 | Initial | GGUF architecture names |
 | :---: | :--- |
 | **A** | `afmoe` · `apertus` · `arcee` · `arctic` · `arwkv7` |
-| **B** | `baichuan` · `bailingmoe` · `bailingmoe2` · `bailingmoe3` · `bitnet` · `bloom` |
-| **C** | `chatglm` · `clover_moe` · `codeshell` · `cohere2` · `cohere2moe` · `command-r` |
-| **D** | `dbrx` · `deci` · `deepseek` · `deepseek2` · `deepseek2-ocr` · `deepseek32` · `dots1` |
-| **E** | `ernie4_5` · `ernie4_5-moe` · `exaone` · `exaone-moe` · `exaone4` |
+| **B** | `baichuan` · `bailingmoe` · `bailingmoe2` · `bailingmoe3` · `bienenelfe1` · `bitnet` · `bloom` |
+| **C** | `chameleon` · `chatglm` · `clover_moe` · `codeshell` · `cohere2` · `cohere2moe` · `command-r` |
+| **D** | `dbrx` · `deci` · `deepseek` · `deepseek2` · `deepseek2-ocr` · `deepseek32` · `domynedge` · `dots1` |
+| **E** | `ergo` · `ernie4_5` · `ernie4_5-moe` · `exaone` · `exaone-moe` · `exaone4` |
 | **F** | `falcon` · `falcon-h1` · `flint` |
 | **G** | `gemma` · `gemma2` · `gemma3` · `gemma4` · `glm-dsa` · `glm4` · `glm4moe` · `gpt-oss` · `gpt2` · `gptneox` · `granite` · `granite_swa` · `granitehybrid` · `granitemoe` · `graniteswitch` · `grok` |
 | **H** | `hunyuan-dense` · `hunyuan-moe` |
 | **I** | `internlm2` |
 | **J** | `jais` · `jais2` · `jamba` |
-| **K** | `kimi-linear` |
+| **K** | `kimi-linear` · `kolibri1` |
 | **L** | `laguna` · `lfm2` · `lfm2moe` · `lfm3` · `llama` · `llama4` |
-| **M** | `mamba` · `mamba2` · `mellum` · `mimo2` · `minicpm` · `minicpm3` · `minicpm5_moe` · `minimax-m2` · `minimax-m3` · `mistral3` · `mpt` |
-| **N** | `nemotron` · `nemotron_h` · `nemotron_h_moe` |
+| **M** | `maincoder` · `maion-coder` · `mamba` · `mamba2` · `maple` · `mellum` · `mimo2` · `minicpm` · `minicpm3` · `minicpm5_moe` · `minimax-m2` · `minimax-m3` · `mistral3` · `mistral4` · `mpt` |
+| **N** | `nanbeige` · `nemotron` · `nemotron_h` · `nemotron_h_moe` |
 | **O** | `olmo` · `olmo2` · `olmoe` · `openelm` · `orion` |
-| **P** | `paddleocr` · `pangu-embedded` · `phi2` · `phi3` · `phimoe` · `plamo` |
+| **P** | `paddleocr` · `pangu-embedded` · `phi2` · `phi3` · `phimoe` · `plamo` · `plm` |
 | **Q** | `qwen` · `qwen2` · `qwen2moe` · `qwen2vl` · `qwen3` · `qwen35` · `qwen35moe` · `qwen3moe` · `qwen3next` · `qwen3tts` · `qwen3vl` · `qwen3vlmoe` |
 | **R** | `refact` · `rwkv6` · `rwkv6qwen2` · `rwkv7` |
-| **S** | `seed_oss` · `smallthinker` · `smollm3` · `stablelm` · `starcoder` · `starcoder2` · `step35` |
+| **S** | `seed_oss` · `smallthinker` · `smollm3` · `spark2_5` · `stablelm` · `starcoder` · `starcoder2` · `step35` |
+| **T** | `talkie` |
 | **X** | `xverse` |
 
 </details>
@@ -175,26 +176,25 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 </details>
 
 <details>
-<summary><strong>Recognized names without an execution graph</strong> · 64</summary>
+<summary><strong>Recognized names without an execution graph</strong> · 51</summary>
 
 | Initial | GGUF architecture names |
 | :---: | :--- |
-| **B** | `beam` · `bienenelfe1` |
-| **C** | `chameleon` · `clef` · `clef-omni` · `clef2` · `clip` · `cogvlm` · `cohere_asr_v2` |
-| **D** | `deepseek4` · `deepseek41` · `dflash` · `domynedge` · `dots3note` |
-| **E** | `eagle3` · `ergo` |
+| **B** | `beam` |
+| **C** | `clef` · `clef-omni` · `clef2` · `clip` · `cogvlm` · `cohere_asr_v2` |
+| **D** | `deepseek4` · `deepseek41` · `dflash` · `dots3note` |
+| **E** | `eagle3` |
 | **G** | `gemma-embedding2` · `gemma3n` · `gemma4-assistant` · `glm5-next` · `gptj` · `grovemoe` |
 | **H** | `hrm_text` · `hunyuan_vl` · `hy_v3` · `hy_v4` · `hy_v4_flash` |
 | **I** | `inkling2` · `inkling2_loop` |
-| **K** | `k2-horizon` · `kimi-k3` · `kimi-k31` · `kokoro` · `kolibri1` |
+| **K** | `k2-horizon` · `kimi-k3` · `kimi-k31` · `kokoro` |
 | **L** | `limite` |
-| **M** | `maincoder` · `maion-coder` · `maple` · `metis16` · `minimax-01` · `mistral-large4` · `mistral4` · `moshi` · `muse-glimmer` · `muse-spark` |
-| **N** | `nanbeige` |
-| **P** | `plamo2` · `plamo3` · `plm` · `pockettts` |
+| **M** | `metis16` · `minimax-01` · `mistral-large4` · `moshi` · `muse-glimmer` · `muse-spark` |
+| **P** | `plamo2` · `plamo3` · `pockettts` |
 | **Q** | `qwen4exp` |
 | **R** | `raon1` · `ricursive` · `rnd1` |
-| **S** | `sensenova_u1` · `spark2_5` |
-| **T** | `t5` · `t5encoder` · `talkie` · `tiny-voca` |
+| **S** | `sensenova_u1` |
+| **T** | `t5` · `t5encoder` · `tiny-voca` |
 | **W** | `wavtokenizer-dec` |
 | **X** | `xing4_0` |
 | **Z** | `zaya1` · `zonos3` |

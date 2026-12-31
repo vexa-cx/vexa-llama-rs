@@ -44,7 +44,7 @@ updated: 2026-12-31
 - Model::session supports token append, transactional prompt append and truncation. Full retained history is expensive. No bounded cache eviction or device backend yet.
 - incremental_reference checks all 2,048 tiny Llama logits in both attention modes against the independent reference within 1e-4. adapter_matches_merged_projection checks an inline rank-one output adapter. Other architectures still need independent parity vectors and production GGUF validation.
 - Gemma, Gemma 2 and Gemma 3 use embedding scaling and gated GELU. gemma_local_mask tests one-layer locality for Gemma 2 and 3. grouped_query_forward checks bounded final logits on both.
-- 64 dispatch entries still return graph not ported. Milestone 60 remains open. See README for supported subsets.
+- 51 dispatch entries still return graph not ported. Milestone 60 remains open. See README for supported subsets.
 
 - Gemma 4 covers per-layer inputs, shared KV and separate expert projections. Phi-2 and GPT-2 use LayerNorm and GELU. Phi-3 uses combined SwiGLU. DeepSeek-V2 and V3.2 use compressed latent attention. The V3.2 fixture selects two history entries with sparse indexing. These paths cover unscaled text models with separate projection tensors.
 - Added Qwen2-MoE, Grok and DBRX, plus Mamba and Mamba 2 selective scans and Jamba mixed attention and state-space layers. The synthetic Jamba test uses dense FFNs.
@@ -53,10 +53,10 @@ updated: 2026-12-31
 
 - RWKV-6 and RWKV-7 use two previous-token shifts per layer and separate recurrent update equations. Four-layer F32 tests cover both.
 - Eight non-causal encoders pass encoder_layouts with generated F32 inputs, bidirectional attention, sequence isolation and a direct classifier head. Context::process selects encode or decode from the loaded architecture. Pooling::Rank selects the first position and applies the encoder classifier.
-- 124 of 188 architecture names have tested CPU paths. This count includes limited configuration subsets. No milestone credit beyond 50 until the entire graph and cache gate passes.
+- 137 of 188 architecture names have tested CPU paths. This count includes limited configuration subsets. No milestone credit beyond 50 until the entire graph and cache gate passes.
 - Deci, Falcon, GPT-NeoX and MPT now run on four-layer fixtures. Falcon uses the original normalized residual as the FFN input. GPT-NeoX supports parallel and sequential residual paths. MPT applies per-head ALiBi slopes.
 - state_files_and_wrong_model exercises full-context and per-sequence files, continuation after restore, type rejection and model fingerprint mismatch.
-- The inventory audit compares 2,342 source paths and matches all 124 CPU builders with 110 decoders, ten encoders, one scoring head and three diffusion models. Run python3 xtask/audit.py ../llama.cpp-1.2.0 to reproduce it.
+- The inventory audit compares 2,342 source paths and matches all 137 CPU builders with 123 decoders, ten encoders, one scoring head and three diffusion models. Run python3 xtask/audit.py ../llama.cpp-1.2.0 to reproduce it.
 - Rechecked the public loader for F32 and Q8_0 in both byte orders. The CPU loader converts 28 big-endian formats. The other nine return an error. Fixed the StarCoder 2 tensor name parser.
 - Added 23 decoder paths listed in README.md and Gemma Embedding. Qwen2-VL covers text only. Gemma Embedding checks that changing a later token changes an earlier embedding. No full-size checkpoint comparison was performed.
 - 101 tests passed in each of dev and release with two test threads. Formatting, strict all-target all-feature Clippy and all four context examples passed.
@@ -153,3 +153,47 @@ updated: 2026-12-31
 - Added deterministic fixed-length continuation for Dream, LLaDA and LLaDA-MoE. Block and timestep schedules support optional classifier-free guidance. Only unresolved positions in the active range need vocabulary projections. Mask tokens are excluded from predictions.
 - Verified shift metadata, guidance math, schedule validation, repeatability and the denoise example on synthetic data. Stochastic sampling and real checkpoint comparisons remain open.
 - Passed 146 tests per profile, strict Clippy, formatting and four release tests. The audit still counts 124 CPU paths. Version remains 0.0.0.
+
+## MainCoder and Nanbeige
+- MainCoder enforces full rotary width and normalizes query and key heads after rotation. Nanbeige repeats physical weights with independent logical KV slots and optional normalization between passes.
+- Synthetic tests compare two shared passes against explicitly duplicated layers, check cache truncation and replay, and reject invalid loop counts and missing normalization weights. Production checkpoint parity remains open.
+- 148 tests passed in both profiles. Strict Clippy, formatting and four offline release checks passed. The audit matched 2,342 source paths and 126 CPU paths.
+
+## Talkie and Chameleon
+- Talkie supports normalized input skip connections, per-head query gains and output scaling. Chameleon supports text-only inference with optional Q/K biases, Swin normalization and image-token suppression. Real checkpoint comparisons remain open.
+- Passed 150 tests per profile, strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 128 CPU paths and 60 pending graphs.
+
+### PLM CPU decoder
+- Ported direct queries, normalized fused KV expansion, adjacent-pair suffix RoPE, squared ReLU and tied output. The cache stores expanded heads.
+- Synthetic GGUF tests cover unequal widths, cache replay, missing queries and invalid dimensions. Real checkpoint comparison remains open.
+- Passed 151 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 129 CPU paths and 59 pending graphs.
+
+### Maple CPU decoder
+- Added local-only rotary attention, global Q/K normalization and expert gate clamping before SiLU. Tested full rotary head width with synthetic GGUFs. Real checkpoint parity remains open.
+- Covered mixed, local and global schedules, invalid masks, nonfinite limits and cache replay.
+- Passed 152 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 130 CPU paths and 58 pending graphs.
+
+### Bienenelfe-1 and Kolibri-1
+- Shared the CPU decoder across both names. Added local rotary attention, post-normalization, biased top-k selection and a shared expert.
+- Synthetic GGUF tests cover alias equivalence, routing bias, gating modes, normalization, cache replay and invalid expert settings. Real checkpoint parity remains open.
+- Passed 153 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 132 CPU paths and 56 pending graphs.
+
+### Domyn Edge CPU decoder
+- Added independent window and rotary masks, partial local RoPE, per-layer attention scaling, unweighted query RMS and learned key gains.
+- Synthetic GGUF tests cover mixed head widths, cache replay, separate mask changes and invalid dimensions. Real checkpoint parity remains open.
+- Passed 154 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 133 CPU paths and 55 pending graphs.
+
+### Maion Coder CPU decoder
+- Added interleaved dense and latent MoE blocks with full-width routing, per-layer expert counts and local rotary attention.
+- Synthetic GGUF tests cover active expert counts, missing projections, incorrect latent dimensions, invalid schedules and cache replay. Real checkpoint parity remains open.
+- Passed 155 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 134 CPU paths and 54 pending graphs.
+
+### Ergo CPU decoder
+- Added squared ReLU, per-channel residual gains, local rotary attention and separate normalization for routed and shared experts.
+- Synthetic GGUF tests cover routing modes, window schedules, residual and expert gains, dense layer counts and cache replay. Real checkpoint parity remains open.
+- Passed 156 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 135 CPU paths and 53 pending graphs.
+
+### Spark 2.5 and Mistral 4 CPU decoders
+- Added Spark per-head gates, local rotary settings and approximate erf GeGLU. Reused the DeepSeek 2 graph for Mistral 4 with split latent projections and unscaled RoPE.
+- Synthetic GGUF tests cover variable head counts, window masks, missing projections, cache replay and matching Mistral 4 and DeepSeek 2 logits. Real checkpoint parity remains open.
+- Passed 158 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 137 CPU paths and 51 pending graphs.
