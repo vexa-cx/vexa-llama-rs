@@ -70,7 +70,7 @@ Laguna supports per-head and per-channel softplus gates, shared experts and full
 
 Cohere2MoE supports parallel attention and FFN branches with split or fused routed experts. NextN is unsupported. MiniCPM5 MoE uses channel gates before the attention output projection and a selection bias for routed experts. Tests use synthetic F32 weights. Real checkpoint parity remains open.
 
-Dream, LLaDA and LLaDA-MoE support a single full-sequence pass. Call `let scores = model.diffusion_logits(&ids)?;` to get one vocabulary vector per position. Supply a nonempty sequence with the desired mask tokens. The caller chooses replacement tokens and schedules subsequent passes. All positions attend to one another. Each call recomputes the full sequence and allocates one row of logits per token. The current implementation requires equal embedding and total query widths, full rotary dimensions and no output adapters. Production checkpoint parity is unverified.
+Dream, LLaDA and LLaDA-MoE support [bidirectional scoring and iterative generation](#diffusion-generation).
 
 Jais uses biased LayerNorm, fused QKV, optional ALiBi and gated SiLU with inverse head-width attention scaling. The openPangu-Embedded decoder uses rotary attention with a required attention output bias and supports tied embeddings. Llama Embed uses `Context::encode` for dense bidirectional sequences. Its MoE and causal configurations are unsupported. These paths have synthetic CPU tests only.
 
@@ -177,3 +177,24 @@ The sparse and recurrent paths retain per-token history for rewind. The CPU impl
 For BERT, Jina BERT v2 and v3, Nomic BERT and its MoE variant, ModernBERT, NeoBERT and EuroBERT, use `Context::encode` or `Context::process` with a complete batch. Each sequence attends bidirectionally within its own rows. The context exposes selected embeddings and returns no decoder logits. Set `Pooling::Rank` for scores from a first-position classifier. The tested variants use a single linear classifier. Model-specific classifier activations, decision layers and local-attention patterns still need reference comparisons.
 
 Run `cargo test --offline -p vexa-llama-rs --test encoders --test layouts --test context` to check encoder isolation, four-layer decoders and the public API.
+
+## Diffusion generation
+
+`Model::diffusion_logits` returns unshifted vocabulary scores for each position in a nonempty sequence. `Model::diffusion_generate` appends masks to a prompt and returns the generated suffix. It recomputes bidirectional hidden states each round and projects only the pending positions in the active block.
+
+```rust
+use vexa_llama_rs::{DiffusionSchedule, Model};
+
+fn complete(model: &Model, prompt: &[usize], mask: usize) -> std::io::Result<Vec<usize>> {
+    model.diffusion_generate(prompt, mask, 16, 8, DiffusionSchedule::Blocks(4), 0.0)
+}
+```
+
+- `Blocks(4)` resolves four tokens at a time from left to right. In this example each block gets two rounds. The block size must divide the output length and the block count must divide the step count.
+- `Timesteps(0.001)` considers the entire suffix at once. The endpoint must be finite and in `[0, 1)`. The final round fills all remaining masks.
+- Choose one to as many steps as output tokens. The combined length must fit the context. The mask ID must be in the vocabulary and absent from the prompt.
+- Guidance zero uses one forward pass. Positive guidance adds a second pass with the prompt masked. A scale of one doubles the difference between conditional and unconditional logits before adding it back to the unconditional logits.
+- Each position proposes its highest-scoring non-mask token. Positions with the highest softmax confidence are filled first. Ties favor earlier positions and lower token IDs.
+- The GGUF boolean `diffusion.shift_logits` selects previous-row predictions. When absent, Dream uses the preceding row and the LLaDA variants use the current row. Row zero always uses itself.
+
+This CPU implementation requires full rotary dimensions and equal embedding and total query widths. Stochastic sampling, automatic EOS stopping and output adapters remain unsupported. Synthetic tests cover scheduling and indexing. Production checkpoint parity remains unverified.

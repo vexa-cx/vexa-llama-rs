@@ -6,7 +6,7 @@ mod context;
 pub use context::{Batch, BatchExt, BatchRow, Context, ContextParams, Input, Pooling};
 mod runtime;
 use ggml::Type;
-pub use runtime::{LoraFactor, Session, lora_target};
+pub use runtime::{DiffusionSchedule, LoraFactor, Session, lora_target};
 /// LLAMA_FTYPE_GUESSED flag from llama.h.
 pub const GUESSED: u32 = 1024;
 // mirrors: src/llama-model-loader.cpp::llama_ftype_name and src/llama-quant.cpp

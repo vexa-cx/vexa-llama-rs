@@ -1,6 +1,8 @@
 //! Incremental scalar CPU decoder.
 mod decision;
 mod delta;
+mod diffusion;
+pub use diffusion::DiffusionSchedule;
 mod encoder;
 mod gemma4;
 mod kda;

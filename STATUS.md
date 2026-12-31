@@ -148,3 +148,8 @@ updated: 2026-12-31
 - Single-pass bidirectional CPU logits with per-position vocabulary rows. Iterative sampling and real checkpoint comparisons remain open.
 - Synthetic tests cover dependence on earlier and later positions, repeatability, invalid inputs, rotary layouts, LLaDA factor handling, MoE expert width fallback and required Q/K normalization. The diffusion example returned token 80 at position 1 on a two-layer synthetic LLaDA fixture and rejected the causal tiny Llama model.
 - Passed 143 tests per profile, formatting, strict Clippy and four offline release tests. The audit matched 2,342 source paths and 124 registered CPU paths. Version remains 0.0.0.
+
+## Iterative diffusion generation
+- Added deterministic fixed-length continuation for Dream, LLaDA and LLaDA-MoE. Block and timestep schedules support optional classifier-free guidance. Only unresolved positions in the active range need vocabulary projections. Mask tokens are excluded from predictions.
+- Verified shift metadata, guidance math, schedule validation, repeatability and the denoise example on synthetic data. Stochastic sampling and real checkpoint comparisons remain open.
+- Passed 146 tests per profile, strict Clippy, formatting and four release tests. The audit still counts 124 CPU paths. Version remains 0.0.0.

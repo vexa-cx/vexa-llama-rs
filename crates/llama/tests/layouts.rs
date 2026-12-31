@@ -2933,3 +2933,106 @@ fn diffusion_rotary_layouts() -> Result<()> {
     assert_eq!(m.diffusion_logits(&[1, 2, 3])?, run(LLADA, &[1, 2, 3])?);
     Ok(())
 }
+
+#[test]
+fn iterative_diffusion() -> Result<()> {
+    use vexa_llama_rs::DiffusionSchedule::{Blocks, Timesteps};
+    let mask = 127;
+    let prompt = [1, 3];
+    for arch in [DREAM, LLADA, LLADA_MOE] {
+        let fields = if arch == LLADA_MOE {
+            vec![
+                ("expert_count", Value::U32(4)),
+                ("expert_used_count", Value::U32(2)),
+            ]
+        } else {
+            vec![]
+        };
+        let model = reload_fixture(arch, 2, fields, "-")?;
+        let run = |schedule, scale| model.diffusion_generate(&prompt, mask, 6, 4, schedule, scale);
+        for schedule in [Blocks(3), Timesteps(0.01)] {
+            let ids = run(schedule, 0.5)?;
+            assert_eq!(ids.len(), 6);
+            assert!(ids.iter().all(|&id| id < mask));
+            assert_eq!(ids, run(schedule, 0.5)?);
+        }
+        let top = |row: &[f32]| {
+            row[..mask]
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .unwrap()
+                .0
+        };
+        let mut ids = vec![1, 3, mask, mask, mask];
+        for i in 2..5 {
+            let row = i - usize::from(arch == DREAM);
+            ids[i] = top(&model.diffusion_logits(&ids)?[row]);
+        }
+        assert_eq!(
+            model.diffusion_generate(&prompt, mask, 3, 3, Blocks(1), 0.)?,
+            ids[2..]
+        );
+        let a = model.diffusion_logits(&[1, 3, mask])?;
+        let b = model.diffusion_logits(&[mask; 3])?;
+        let i = 2 - usize::from(arch == DREAM);
+        let guided: Vec<_> = a[i]
+            .iter()
+            .zip(&b[i])
+            .map(|(x, y)| y + 2. * (x - y))
+            .collect();
+        assert_eq!(
+            model.diffusion_generate(&prompt, mask, 1, 1, Blocks(1), 1.)?,
+            [top(&guided)]
+        );
+        for schedule in [
+            Blocks(0),
+            Blocks(4),
+            Blocks(2),
+            Timesteps(f32::NAN),
+            Timesteps(1.),
+        ] {
+            assert!(run(schedule, 0.).is_err());
+        }
+        assert!(run(Blocks(3), -1.).is_err());
+        for (id, count, steps) in [
+            (1, 1, 1),
+            (128, 1, 1),
+            (mask, 0, 1),
+            (mask, 1, 0),
+            (mask, 2, 3),
+            (mask, 127, 1),
+            (mask, usize::MAX, 1),
+        ] {
+            assert!(
+                model
+                    .diffusion_generate(&prompt, id, count, steps, Timesteps(0.), 0.)
+                    .is_err()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn diffusion_shift_override() -> Result<()> {
+    use vexa_llama_rs::DiffusionSchedule::Blocks;
+    let mut bytes = vec![];
+    fixture(LLADA, 2, vec![], "-")?.save(&mut bytes)?;
+    let mut file = gguf::Model::parse(&bytes)?;
+    file.metadata
+        .push(("diffusion.shift_logits", Value::Bool(true)));
+    let model = Model::load_from_reader(file.encode()?.as_slice(), Default::default())?;
+    let logits = model.diffusion_logits(&[1, 3, 127])?;
+    let best = logits[1][..127]
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .unwrap()
+        .0;
+    assert_eq!(
+        model.diffusion_generate(&[1, 3], 127, 1, 1, Blocks(1), 0.)?,
+        [best]
+    );
+    Ok(())
+}

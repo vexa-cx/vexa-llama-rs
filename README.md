@@ -38,7 +38,7 @@ The [tiny model](tests/fixtures/tiny.gguf) has synthetic weights. Its repeatable
 | [Tokenization](crates/llama/src/tokenizer) | **Selected vocabularies** | Encode and decode BPE, SentencePiece, WordPiece, UGM, RWKV and PLaMo 2/3 text. |
 | [Generation](crates/llama/tests/layouts.rs) | **110 decoder layouts** | Compute logits, decode incrementally, reuse cached tokens and replay a branch. |
 | [Embeddings](crates/llama/tests/encoders.rs) | **10 encoder layouts** | Encode complete sequences, pool vectors and compare cosine similarity. |
-| [Diffusion](crates/llama/src/runtime/encoder.rs) | **3 layouts** | Run one bidirectional pass with `Model::diffusion_logits` and read vocabulary scores at every position. |
+| [Diffusion](crates/llama/src/runtime/diffusion.rs) | **3 layouts** | Score all positions or generate a fixed-length continuation with greedy denoising. |
 | [Option scoring](crates/llama/src/runtime/decision.rs) | **Decision2** | Score multiple answers to one question in a single sequence. |
 | [Batching](crates/llama/examples/batched.rs) | **CPU** | Process independent prompts together and select outputs by sequence. |
 | [Quantization](crates/ggml-cpu/src/quant) | **37 storage types** | Encode and decode rows and compute scalar dot products. |
@@ -80,6 +80,16 @@ fn main() -> std::io::Result<()> {
     Ok(())
 }
 ```
+
+### Generate a continuation with Dream or LLaDA
+
+The [denoise example](crates/llama/examples/denoise.rs) takes a GGUF path, the mask token ID, the number of new tokens, the step count and the prompt IDs. Here the model fills eight positions over four steps, starting from prompt IDs `1 3`. Replace `127` with your model’s mask ID and use prompt IDs from its tokenizer.
+
+```sh
+cargo run --offline -p vexa-llama-rs --example denoise -- ./llada.gguf 127 8 4 1 3
+```
+
+The example prints only the generated IDs. For blockwise generation and prompt guidance, see the [diffusion reference](REFERENCE.md#diffusion-generation).
 
 ### Score one masked position
 

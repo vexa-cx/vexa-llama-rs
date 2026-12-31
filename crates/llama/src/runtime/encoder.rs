@@ -276,39 +276,3 @@ impl CpuGraph {
         }
     }
 }
-
-// mirrors: src/models/dream.cpp, llada.cpp and llada-moe.cpp
-impl crate::Model {
-    /// Evaluate one bidirectional denoising pass over all input positions.
-    /// Each row contains raw vocabulary logits for the corresponding token.
-    /// Callers choose which positions to mask or replace between passes.
-    pub fn diffusion_logits(&self, ids: &[usize]) -> Result<Vec<Vec<f32>>> {
-        let g = self.graph.as_ref().ok_or_else(|| bad("missing graph"))?;
-        if !matches!(g.arch, DREAM | LLADA | LLADA_MOE) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "expected a diffusion language model",
-            ));
-        }
-        if ids.is_empty() || ids.len() > g.context {
-            return Err(bad("diffusion sequence length"));
-        }
-        let tokens: Vec<_> = ids.iter().copied().map(Input::Token).collect();
-        let rows: Vec<_> = tokens.iter().enumerate().collect();
-        let output = if g.w.has("output.weight") {
-            "output.weight"
-        } else {
-            "token_embd.weight"
-        };
-        g.encode(&rows)?
-            .into_iter()
-            .map(|hidden| {
-                let logits = g.w.product(output, &hidden, None)?;
-                if logits.iter().any(|x| !x.is_finite()) {
-                    return Err(bad("diffusion logits"));
-                }
-                Ok(logits)
-            })
-            .collect()
-    }
-}
