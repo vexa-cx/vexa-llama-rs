@@ -69,7 +69,7 @@ pub(crate) fn builder(arch: Arch) -> Result<Builder, Error> {
         Arch::STARCODER2 => Ok(CpuGraph::build),
         Arch::MAMBA => Ok(CpuGraph::build),
         Arch::MAMBA2 => Ok(CpuGraph::build),
-        Arch::MAPLE => Err(Error::Arch("graph not ported: MAPLE".into())),
+        Arch::MAPLE => Ok(CpuGraph::build),
         Arch::JAMBA => Ok(CpuGraph::build),
         Arch::FALCON_H1 => Ok(CpuGraph::build),
         Arch::XVERSE => Ok(CpuGraph::build),

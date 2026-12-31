@@ -197,6 +197,7 @@ for variant in arch:
         'MAINCODER',
         'MAMBA',
         'MAMBA2',
+        'MAPLE',
         'MELLUM',
         'MIMO2',
         'MINICPM',

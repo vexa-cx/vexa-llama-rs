@@ -2136,7 +2136,7 @@
 | `src/models/mamba-base.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/mamba.cpp` | `llama` | partial — grouped_query_forward, recurrent_declarations |
 | `src/models/mamba2.cpp` | `llama` | partial — grouped_query_forward |
-| `src/models/maple.cpp` | `llama` | todo |
+| `src/models/maple.cpp` | `llama` | partial — grouped_query_forward, maple_local_attention |
 | `src/models/mellum.cpp` | `llama` | partial — grouped_query_forward, mellum_router_defaults, windowed_yarn |
 | `src/models/metis16.cpp` | `llama` | todo |
 | `src/models/mimo2.cpp` | `llama` | partial — grouped_query_forward, mimo_value_geometry |

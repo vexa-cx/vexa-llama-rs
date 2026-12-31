@@ -282,6 +282,21 @@ impl CpuGraph {
         }
         // mirrors: src/models/cohere2moe.cpp and src/models/minicpm5-moe.cpp
         // mirrors: src/models/flint.cpp, independent sliding attention and rotary masks
+        // mirrors: src/models/maple.cpp::load_arch_hparams
+        if arch == Arch::MAPLE {
+            let mask = "attention.sliding_window_pattern";
+            if !matches!(meta(mask),Some(Value::Array(_,v)) if v.len()==count)
+                || int("attention.sliding_window", 0, 0)? == 0
+                || rot != width
+            {
+                return Err(bad("Maple attention layout"));
+            }
+            for i in 0..count {
+                if int(mask, i, 2)? > 1 || int("expert_feed_forward_length", i, 0)? == 0 {
+                    return Err(bad("Maple layer metadata"));
+                }
+            }
+        }
         if arch == Arch::FLINT {
             for key in ["attention.sliding_window_pattern", "attention.rope_pattern"] {
                 if !matches!(meta(key),Some(Value::Array(_,v)) if v.len()==count) {
@@ -404,6 +419,7 @@ impl CpuGraph {
                     | Arch::SMALLTHINKER
                     | Arch::MELLUM
                     | Arch::LAGUNA
+                    | Arch::MAPLE
                     | Arch::QWEN3MOE
                     | Arch::LLADA_MOE
                     | Arch::QWEN3VLMOE
@@ -1357,17 +1373,18 @@ impl CpuGraph {
                 (window, base)
             };
             // mirrors: src/models/lfm2.cpp and lfm3.cpp
-            let (window, base) = if arch == Arch::LFM3 && int(pattern, i, 0)? != 0 {
-                let n = int("attention.sliding_window", 0, 0)?;
-                if n == 0 {
-                    return Err(bad("LFM3 window"));
-                }
-                (n, float("rope.freq_base_swa", base)?)
-            } else if arch == Arch::LFM2 && taps == 0 {
-                (int("attention.sliding_window", 0, 0)?, base)
-            } else {
-                (window, base)
-            };
+            let (window, base) =
+                if matches!(arch, Arch::LFM3 | Arch::MAPLE) && int(pattern, i, 0)? != 0 {
+                    let n = int("attention.sliding_window", 0, 0)?;
+                    if n == 0 {
+                        return Err(bad("LFM3 window"));
+                    }
+                    (n, float("rope.freq_base_swa", base)?)
+                } else if arch == Arch::LFM2 && taps == 0 {
+                    (int("attention.sliding_window", 0, 0)?, base)
+                } else {
+                    (window, base)
+                };
             // mirrors: src/models/granite-swa.cpp
             let window = if small_local {
                 4096
@@ -1417,6 +1434,7 @@ impl CpuGraph {
                 }
             }
             let rope = rope
+                && (arch != Arch::MAPLE || int(pattern, i, 0)? != 0)
                 && (arch != Arch::COHERE2MOE
                     || cohere_local
                     || i < int("leading_dense_block_count", 0, 0)?)
@@ -1471,7 +1489,7 @@ impl CpuGraph {
                 None
             };
             let expert_limit = |key: &str| {
-                if !matches!(arch, Arch::STEP35 | Arch::BAILINGMOE3) {
+                if !matches!(arch, Arch::MAPLE | Arch::STEP35 | Arch::BAILINGMOE3) {
                     return Ok(0.);
                 }
                 let value = match meta(key) {
@@ -1791,6 +1809,7 @@ impl CpuGraph {
                     | Arch::MELLUM
                     | Arch::LAGUNA
                     | Arch::FLINT
+                    | Arch::MAPLE
                     | Arch::QWEN3MOE
                     | Arch::LLADA_MOE
                     | Arch::QWEN3VLMOE
@@ -1998,7 +2017,12 @@ impl CpuGraph {
             }
         }
         let (positions, pos, slot) = timeline;
-        if l.rope || matches!(self.arch, Arch::EXAONE_MOE | Arch::FLINT | Arch::AFMOE) {
+        if l.rope
+            || matches!(
+                self.arch,
+                Arch::EXAONE_MOE | Arch::MAPLE | Arch::FLINT | Arch::AFMOE
+            )
+        {
             self.rotate(&mut q, &format!("{p}.attn_q_norm.weight"), pos, l)?;
             self.rotate(&mut k, &format!("{p}.attn_k_norm.weight"), pos, l)?;
             if self.arch == Arch::TALKIE {
@@ -2280,6 +2304,12 @@ impl CpuGraph {
                     continue;
                 }
                 if limit > 1e-6 {
+                    // mirrors: ggml/src/ggml-cpu/ops.cpp::ggml_compute_forward_swiglu_clamp_f32
+                    if self.arch == Arch::MAPLE {
+                        let gate = b.min(limit);
+                        *a = a.clamp(-limit, limit) * gate / (1. + (-gate).exp());
+                        continue;
+                    }
                     *a = a.clamp(-limit, limit) * (b / (1. + (-b).exp())).min(limit);
                     continue;
                 }

@@ -117,6 +117,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             | EXAONE_MOE
             | STEP35
             | MIMO2
+            | MAPLE
             | MELLUM
             | LAGUNA
             | FLINT
@@ -756,6 +757,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 | MAINCODER
                 | VLLM_DECISION2
                 | MELLUM
+                | MAPLE
                 | QWEN3MOE
                 | LLADA_MOE
                 | QWEN3TTS
@@ -904,7 +906,14 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         }
         if matches!(
             arch,
-            OPENAI_MOE | MINIMAX_M2 | SMALLTHINKER | MELLUM | LLADA_MOE | QWEN3MOE | QWEN3VLMOE
+            OPENAI_MOE
+                | MINIMAX_M2
+                | SMALLTHINKER
+                | MELLUM
+                | LLADA_MOE
+                | MAPLE
+                | QWEN3MOE
+                | QWEN3VLMOE
         ) || arch == LLAMA4 && i % 2 == 1
         {
             if arch == LLAMA4 {
@@ -1116,6 +1125,7 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        MAPLE,
         PLM,
         CHAMELEON,
         TALKIE,
@@ -1232,7 +1242,7 @@ fn grouped_query_forward() -> Result<()> {
         GPTNEOX,
         MPT,
     ] {
-        let extra = if matches!(arch, QWEN35 | CLOVER_MOE | QWEN35MOE | QWEN3NEXT) {
+        let mut extra = if matches!(arch, QWEN35 | CLOVER_MOE | QWEN35MOE | QWEN3NEXT) {
             vec![
                 ("ssm.conv_kernel", Value::U32(3)),
                 ("ssm.inner_size", Value::U32(16)),
@@ -1257,7 +1267,9 @@ fn grouped_query_forward() -> Result<()> {
         } else {
             vec![]
         };
-        let mut extra = extra;
+        if arch == MAPLE {
+            extra = maple_fields(vec![1, 0, 1, 0], 0.5);
+        }
         if matches!(arch, LFM2 | LFM2MOE | LFM3) {
             extra.extend(liquid_fields(arch));
         }
@@ -3191,5 +3203,39 @@ fn plm_projection() -> Result<()> {
     assert!(run(6, 6, 4, "-").is_err());
     assert!(run(6, 5, 8, "-").is_err());
     assert!(run(6, 5, 4, "blk.0.attn_q.weight").is_err());
+    Ok(())
+}
+
+fn maple_fields(mask: Vec<u32>, limit: f32) -> Vec<(&'static str, Value<'static>)> {
+    vec![
+        ("expert_count", Value::U32(4)),
+        ("expert_used_count", Value::U32(2)),
+        (
+            "expert_feed_forward_length",
+            Value::Array(4, (0..4).map(|_| Value::U32(20)).collect()),
+        ),
+        ("attention.sliding_window", Value::U32(2)),
+        (
+            "attention.sliding_window_pattern",
+            Value::Array(4, mask.into_iter().map(Value::U32).collect()),
+        ),
+        (
+            "swiglu_clamp_exp",
+            Value::Array(6, (0..4).map(|_| Value::F32(limit)).collect()),
+        ),
+    ]
+}
+#[test]
+fn maple_local_attention() -> Result<()> {
+    let run = |mask, limit| {
+        reload_fixture(MAPLE, 4, maple_fields(mask, limit), "-")?.logits(&[2, 3, 7, 9], false)
+    };
+    let mixed = run(vec![1, 0, 1, 0], 0.5)?;
+    assert_ne!(mixed, run(vec![0; 4], 0.5)?);
+    assert_ne!(mixed, run(vec![1; 4], 0.5)?);
+    assert_ne!(mixed, run(vec![1, 0, 1, 0], 0.)?);
+    assert!(run(vec![1; 3], 0.).is_err());
+    assert!(run(vec![2; 4], 0.).is_err());
+    assert!(run(vec![1; 4], f32::NAN).is_err());
     Ok(())
 }
