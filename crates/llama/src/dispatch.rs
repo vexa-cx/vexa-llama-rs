@@ -192,6 +192,6 @@ pub(crate) fn builder(arch: Arch) -> Result<Builder, Error> {
         Arch::RICURSIVE => Err(Error::Arch("graph not ported: RICURSIVE".into())),
         Arch::INKLING2 => Err(Error::Arch("graph not ported: INKLING2".into())),
         Arch::INKLING2_LOOP => Err(Error::Arch("graph not ported: INKLING2_LOOP".into())),
-        Arch::DOMYN_EDGE => Err(Error::Arch("graph not ported: DOMYN_EDGE".into())),
+        Arch::DOMYN_EDGE => Ok(CpuGraph::build),
     }
 }

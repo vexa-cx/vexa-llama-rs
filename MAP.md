@@ -2062,7 +2062,7 @@
 | `src/models/delta-net-base.cpp` | `llama` | todo |
 | `src/models/dflash.cpp` | `llama` | todo |
 | `src/models/dflash2.cpp` | `llama` | todo |
-| `src/models/domyn-edge.cpp` | `llama` | todo |
+| `src/models/domyn-edge.cpp` | `llama` | partial — grouped_query_forward, domyn_independent_masks |
 | `src/models/dots1.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/dots3note.cpp` | `llama` | todo |
 | `src/models/dream.cpp` | `llama` | partial — diffusion_forward |

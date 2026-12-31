@@ -312,25 +312,26 @@ impl CpuGraph {
                 }
             }
         }
-        if arch == Arch::FLINT {
+        if matches!(arch, Arch::FLINT | Arch::DOMYN_EDGE) {
             for key in ["attention.sliding_window_pattern", "attention.rope_pattern"] {
                 if !matches!(meta(key),Some(Value::Array(_,v)) if v.len()==count) {
-                    return Err(bad("Flint layer mask length"));
+                    return Err(bad("layer mask length"));
                 }
                 for i in 0..count {
                     if int(key, i, 2)? > 1 {
-                        return Err(bad("Flint layer mask value"));
+                        return Err(bad("layer mask value"));
                     }
                 }
             }
-            if int("expert_shared_feed_forward_length", 0, 0)? == 0
+        }
+        if arch == Arch::FLINT
+            && (int("expert_shared_feed_forward_length", 0, 0)? == 0
                 || !matches!(int("expert_gating_func", 0, 0)?, 1 | 2)
                 || meta("expert_shared_count").is_none()
                 || meta("expert_weights_norm").is_none()
-                || int("attention.sliding_window", 0, 0)? == 0
-            {
-                return Err(bad("Flint expert or window metadata"));
-            }
+                || int("attention.sliding_window", 0, 0)? == 0)
+        {
+            return Err(bad("Flint expert or window metadata"));
         }
         if matches!(arch, Arch::COHERE2MOE | Arch::MINICPM5_MOE | Arch::FLINT)
             && (meta("leading_dense_block_count").is_none()
@@ -1437,6 +1438,28 @@ impl CpuGraph {
             } else {
                 None
             };
+            // mirrors: src/models/domyn-edge.cpp. Local heads retain the global RoPE base.
+            let (width, rot, window) = if arch == Arch::DOMYN_EDGE {
+                let size = int("attention.key_length_swa", i, width)?;
+                let dims = int("rope.dimension_count_swa", i, 0)?;
+                let span = int("attention.sliding_window", 0, 0)?;
+                if span == 0
+                    || dims == 0
+                    || dims % 2 != 0
+                    || dims > size
+                    || size != int("attention.value_length_swa", i, size)?
+                    || size.checked_mul(heads).is_none()
+                {
+                    return Err(bad("Domyn Edge local attention geometry"));
+                }
+                if int(pattern, i, 0)? != 0 {
+                    (size, dims, span)
+                } else {
+                    (width, rot, 0)
+                }
+            } else {
+                (width, rot, window)
+            };
             let (width, rot, window, base) = if local {
                 let size = int("attention.key_length_swa", i, width)?;
                 if size == 0
@@ -1471,7 +1494,7 @@ impl CpuGraph {
                 && (arch != Arch::EXAONE_MOE || exa_local)
                 && (arch != Arch::COHERE2 || cohere_local)
                 && !(arch == Arch::SMOLLM3 && i % 4 == 3)
-                && (!matches!(arch, Arch::FLINT | Arch::GRANITE_SWA)
+                && (!matches!(arch, Arch::DOMYN_EDGE | Arch::FLINT | Arch::GRANITE_SWA)
                     || int("attention.rope_pattern", i, 1)? != 0)
                 && !(matches!(
                     arch,
@@ -1631,7 +1654,7 @@ impl CpuGraph {
             logit_scale,
             mla,
             gemma,
-            post: post || is_bienenelfe,
+            post: post || is_bienenelfe || arch == Arch::DOMYN_EDGE,
             attn_cap,
             final_cap,
             scale,
@@ -2052,7 +2075,8 @@ impl CpuGraph {
         if l.rope
             || matches!(
                 self.arch,
-                Arch::EXAONE_MOE
+                Arch::DOMYN_EDGE
+                    | Arch::EXAONE_MOE
                     | Arch::MAPLE
                     | Arch::BIENENELFE1
                     | Arch::KOLIBRI1
@@ -2060,6 +2084,17 @@ impl CpuGraph {
                     | Arch::AFMOE
             )
         {
+            if self.arch == Arch::DOMYN_EDGE {
+                for head in q.chunks_exact_mut(l.width) {
+                    unit_rms(head, self.eps, 1.);
+                }
+                let gain = self
+                    .w
+                    .expect(&format!("{p}.attn_k_norm.weight"), &[l.width])?;
+                for head in k.chunks_exact_mut(l.width) {
+                    rms(head, self.eps, gain);
+                }
+            }
             self.rotate(&mut q, &format!("{p}.attn_q_norm.weight"), pos, l)?;
             self.rotate(&mut k, &format!("{p}.attn_k_norm.weight"), pos, l)?;
             if self.arch == Arch::TALKIE {
@@ -2122,6 +2157,11 @@ impl CpuGraph {
         } else {
             None
         };
+        let scale = if self.arch == Arch::DOMYN_EDGE {
+            (l.width as f32).sqrt().recip()
+        } else {
+            self.scale
+        };
         let mut out = vec![0.; l.heads * l.value_width];
         for (h, (query, y)) in q
             .chunks_exact(l.width)
@@ -2159,7 +2199,7 @@ impl CpuGraph {
                             .copied()
                             .unwrap_or(pos);
                     (
-                        cap(dot(query, &e.k[range.clone()]) * self.scale, self.attn_cap)
+                        cap(dot(query, &e.k[range.clone()]) * scale, self.attn_cap)
                             - slope * distance as f32,
                         &e.v[value_start..value_start + l.value_width],
                     )

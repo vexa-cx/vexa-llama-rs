@@ -710,6 +710,22 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             }
             continue;
         }
+        if arch == DOMYN_EDGE {
+            let width = if i % 2 == 0 { 6 } else { 8 };
+            add("attn_norm", &[16]);
+            add("post_attention_norm", &[16]);
+            add("attn_k_norm", &[width]);
+            add("attn_q", &[16, width * 2]);
+            add("attn_k", &[16, width]);
+            add("attn_v", &[16, width]);
+            add("attn_output", &[width * 2, 16]);
+            add("ffn_norm", &[16]);
+            add("post_ffw_norm", &[16]);
+            add("ffn_gate", &[16, 40]);
+            add("ffn_up", &[16, 40]);
+            add("ffn_down", &[40, 16]);
+            continue;
+        }
         if matches!(arch, PLAMO | COMMAND_R | COHERE2 | COHERE2MOE) {
             add("attn_norm", &[16]);
             if arch == COMMAND_R && layers >= 64 {
@@ -1140,6 +1156,7 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        DOMYN_EDGE,
         BIENENELFE1,
         KOLIBRI1,
         MAPLE,
@@ -1284,6 +1301,9 @@ fn grouped_query_forward() -> Result<()> {
         } else {
             vec![]
         };
+        if arch == DOMYN_EDGE {
+            extra = domyn_fields(4, 2, vec![1, 0, 0, 1]);
+        }
         if matches!(arch, BIENENELFE1 | KOLIBRI1) {
             extra = bienenelfe_fields(1, 2, true);
         }
@@ -3296,5 +3316,41 @@ fn bienenelfe_routing() -> Result<()> {
     assert_ne!(a, run(KOLIBRI1, 1, 2, false, bias)?);
     assert!(run(KOLIBRI1, 2, 2, true, bias).is_err());
     assert!(run(BIENENELFE1, 1, 3, true, bias).is_err());
+    Ok(())
+}
+
+fn domyn_fields(rot: u32, window: u32, mask: Vec<u32>) -> Vec<(&'static str, Value<'static>)> {
+    vec![
+        ("attention.sliding_window", Value::U32(window)),
+        (
+            "attention.sliding_window_pattern",
+            Value::Array(4, [1, 0, 1, 0].into_iter().map(Value::U32).collect()),
+        ),
+        (
+            "attention.rope_pattern",
+            Value::Array(4, mask.into_iter().map(Value::U32).collect()),
+        ),
+        ("attention.key_length_swa", Value::U32(6)),
+        ("attention.value_length_swa", Value::U32(6)),
+        ("rope.dimension_count_swa", Value::U32(rot)),
+    ]
+}
+#[test]
+fn domyn_independent_masks() -> Result<()> {
+    let run = |rot, window, mask| {
+        reload_fixture(DOMYN_EDGE, 4, domyn_fields(rot, window, mask), "-")?
+            .logits(&[2, 3, 7, 9], false)
+    };
+    let mixed = run(4, 2, vec![1, 0, 0, 1])?;
+    assert_ne!(mixed, run(4, 2, vec![0, 0, 0, 1])?);
+    assert_ne!(mixed, run(4, 2, vec![1, 0, 0, 0])?);
+    assert_ne!(mixed, run(4, 4, vec![1, 0, 0, 1])?);
+    assert_ne!(mixed, run(6, 2, vec![1, 0, 0, 1])?);
+    for rot in [0, 3, 8] {
+        assert!(run(rot, 2, vec![1; 4]).is_err());
+    }
+    assert!(run(4, 0, vec![1; 4]).is_err());
+    assert!(run(4, 2, vec![1; 3]).is_err());
+    assert!(run(4, 2, vec![2; 4]).is_err());
     Ok(())
 }

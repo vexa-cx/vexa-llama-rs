@@ -150,6 +150,7 @@ for variant in arch:
         'DEEPSEEK2',
         'DEEPSEEK2OCR',
         'DEEPSEEK32',
+        'DOMYN_EDGE',
         'DOTS1',
         'DREAM',
         'ERNIE4_5',
