@@ -2148,7 +2148,7 @@
 | `src/models/minimax-m3.cpp` | `llama` | partial — grouped_query_forward, minimax_sparse_replay |
 | `src/models/mistral-large4.cpp` | `llama` | todo |
 | `src/models/mistral3.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
-| `src/models/mistral4.cpp` | `llama` | todo |
+| `src/models/mistral4.cpp` | `llama` | partial — grouped_query_forward, mistral4_latent_attention |
 | `src/models/models.h` | `llama` | todo |
 | `src/models/modern-bert.cpp` | `llama` | partial — encoder_layouts (bidirectional forward and rank) |
 | `src/models/moshi.cpp` | `llama` | todo |
@@ -2204,7 +2204,7 @@
 | `src/models/sensenova-u1.cpp` | `llama` | todo |
 | `src/models/smallthinker.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/smollm3.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
-| `src/models/spark2-5.cpp` | `llama` | todo |
+| `src/models/spark2-5.cpp` | `llama` | partial — grouped_query_forward, spark_head_gates |
 | `src/models/stablelm.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/starcoder.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/starcoder2.cpp` | `llama` | partial — grouped_query_forward |

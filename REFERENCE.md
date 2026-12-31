@@ -72,6 +72,10 @@ Cohere2MoE supports parallel attention and FFN branches with split or fused rout
 
 Dream, LLaDA and LLaDA-MoE support [bidirectional scoring and iterative generation](#diffusion-generation).
 
+Spark 2.5 applies a sigmoid gate to each attention head before the output projection. Both local and global layers use rotary encoding. The local frequency base can differ. The CPU path uses an approximation of the error function for GeGLU. Tests alternate between two and three query heads.
+
+Mistral 4 shares the DeepSeek 2 latent attention decoder. Tests cover split key and value projections, unscaled rotary encoding and cache replay. Mistral Large 4 remains separate.
+
 Ergo uses squared ReLU in dense layers and both expert branches. Each selected expert has its own RMS gain before mixing. The shared expert has a separate normalization step. Learned channel gains scale the attention and feed-forward residuals. The default schedule uses three local rotary layers followed by one global layer without rotation. The tested subset uses full rotary head width.
 
 Maion Coder interleaves dense SwiGLU blocks with latent experts. The router uses the full normalized input and selects a per-layer number of experts. Experts operate on the down-projected input and their weighted sum is projected back to model width. Sliding layers apply full-head rotary encoding. Global layers retain query and key normalization without rotation.
@@ -141,7 +145,7 @@ Open a file with `ModelParams { vocab_only: true, ..Default::default() }`. This 
 - `model.hparams()?` returns the typed GGUF fields in the architecture namespace, including unrecognized keys. `model.gguf()?` exposes every namespace. `model.save(writer)?` preserves the original file.
 - `model.arch().layout()` exposes direct metadata and tensor declarations from the supplied source. The key prefix `%s` stands for the GGUF architecture name. Tensor placeholders `{i}` and `{expert}` denote indices.
 - `model.validate_layout()?` checks common fields, expert routing limits, architecture-specific declarations and required weights. The 15 dense and eight BERT-family validators check dimensions. Other architectures use static checks. Conditional weights, alternate representations and dimensions for those architectures still need verification alongside their graphs. Passing this check does not imply that a production checkpoint can run.
-- `model.arch().check_graph()` resolves the same builder as normal loading. 135 architectures have a CPU builder. The remaining 53 recognized variants return `Error::Arch` with the missing graph name. The file loader wraps this in `std::io::Error` for compatibility. `Arch::UNKNOWN` is separate from the 188 names.
+- `model.arch().check_graph()` resolves the same builder as normal loading. 137 architectures have a CPU builder. The remaining 51 recognized variants return `Error::Arch` with the missing graph name. The file loader wraps this in `std::io::Error` for compatibility. `Arch::UNKNOWN` is separate from the 188 names.
 
 The catalog has model-specific declarations for 186 architectures. CLIP is a quantization-only placeholder in the upstream model factory. GPTJ has an enum name and no factory entry in this release. Neither supplies a tensor layout here. KOLIBRI1 shares BIENENELFE1's loader in the supplied release.
 

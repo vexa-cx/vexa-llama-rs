@@ -43,6 +43,8 @@ fn every_architecture_dispatches() -> Result<()> {
             Ok(()) => assert!(matches!(
                 arch,
                 Arch::LLAMA
+                    | Arch::MISTRAL4
+                    | Arch::SPARK2_5
                     | Arch::ERGO
                     | Arch::MAION_CODER
                     | Arch::DOMYN_EDGE
@@ -184,7 +186,7 @@ fn every_architecture_dispatches() -> Result<()> {
             }
         }
     }
-    assert_eq!((Arch::ALL.len(), missing), (188, 53));
+    assert_eq!((Arch::ALL.len(), missing), (188, 51));
     assert!(matches!(Arch::UNKNOWN.check_graph(), Err(Error::Arch(_))));
     let err = "unlisted-arch".parse::<Arch>().unwrap_err();
     assert!(matches!(

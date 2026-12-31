@@ -231,7 +231,12 @@ impl CpuGraph {
         let deep = hybrid_mla
             || matches!(
                 arch,
-                Arch::DEEPSEEK2 | Arch::DEEPSEEK32 | Arch::GLM_DSA | Arch::MINICPM3 | Arch::PLM
+                Arch::MISTRAL4
+                    | Arch::DEEPSEEK2
+                    | Arch::DEEPSEEK32
+                    | Arch::GLM_DSA
+                    | Arch::MINICPM3
+                    | Arch::PLM
             );
         let width = int("attention.key_length", 0, d / h)?;
         let width = if deep {
@@ -296,6 +301,21 @@ impl CpuGraph {
                 || int("expert_weights_norm", 0, 2)? > 1)
         {
             return Err(bad("Bienenelfe expert settings"));
+        }
+        // mirrors: src/models/spark2-5.cpp. RoPE is enabled on global and local layers.
+        let spark = arch == Arch::SPARK2_5;
+        if spark {
+            let key = "attention.sliding_window_pattern";
+            if int("attention.sliding_window", 0, 0)? == 0
+                || !matches!(meta(key),Some(Value::Array(_,v)) if v.len()==count)
+            {
+                return Err(bad("Spark window schedule"));
+            }
+            for i in 0..count {
+                if int(key, i, 2)? > 1 {
+                    return Err(bad(key));
+                }
+            }
         }
         // mirrors: src/models/ergo.cpp::load_arch_hparams
         let ergo = arch == Arch::ERGO;
@@ -1151,7 +1171,7 @@ impl CpuGraph {
             let exa_local =
                 (arch == Arch::EXAONE4 && count == 64 || arch == Arch::EXAONE_MOE) && local_pattern;
             let mixed_local = laguna_local || interleaved && local_pattern;
-            let af_local = matches!(arch, Arch::MELLUM | Arch::AFMOE)
+            let af_local = (spark || matches!(arch, Arch::MELLUM | Arch::AFMOE))
                 && int("attention.sliding_window", 0, 0)? > 0
                 && local_pattern;
             let openai_local = arch == Arch::OPENAI_MOE && local_pattern;
@@ -1664,7 +1684,7 @@ impl CpuGraph {
             if (interleaved || laguna_local) && (rot == 0 || rot % 2 != 0 || rot > width) {
                 return Err(bad("rotary dimensions"));
             }
-            if arch == Arch::STEP35 && w.has(&format!("{prefix}.attn_gate.weight")) {
+            if spark || arch == Arch::STEP35 && w.has(&format!("{prefix}.attn_gate.weight")) {
                 w.expect(&format!("{prefix}.attn_gate.weight"), &[d, heads])?;
             }
             let (value_width, value_scale) = if arch == Arch::MIMO2 {
@@ -2328,7 +2348,8 @@ impl CpuGraph {
                 *b /= z
             }
         }
-        if self.arch == Arch::LFM3
+        if self.arch == Arch::SPARK2_5
+            || self.arch == Arch::LFM3
             || self.arch == Arch::STEP35 && self.w.has(&format!("{p}.attn_gate.weight"))
         {
             let gates = self.w.linear(&format!("{p}.attn_gate"), x, None)?;
@@ -2484,7 +2505,9 @@ impl CpuGraph {
                     *a = a.clamp(-limit, limit) * (b / (1. + (-b).exp())).min(limit);
                     continue;
                 }
-                *a *= if self.arch == Arch::SMALLTHINKER {
+                *a *= if self.arch == Arch::SPARK2_5 {
+                    encoder::gelu_erf(b)
+                } else if self.arch == Arch::SMALLTHINKER {
                     b.max(0.)
                 } else if self.gemma || self.arch == Arch::GROK {
                     0.5 * b * (1. + (0.7978846 * b * (1. + 0.044715 * b * b)).tanh())

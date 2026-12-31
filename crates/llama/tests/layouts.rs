@@ -81,6 +81,15 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             Value::Array(4, (0..layers).map(|i| Value::U32(2 * (i % 2))).collect()),
         ));
     }
+    if arch == SPARK2_5 {
+        fields.retain(|(n, _)| *n != "attention.head_count");
+        fields.push((
+            "attention.head_count",
+            Value::Array(4, [2, 3, 2, 3].into_iter().map(Value::U32).collect()),
+        ));
+        fields.push(("attention.key_length", Value::U32(8)));
+        fields.push(("attention.value_length", Value::U32(8)));
+    }
     fields.extend(extra);
     let keys: Vec<_> = fields
         .iter()
@@ -459,7 +468,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         }
         if matches!(
             arch,
-            KIMI_LINEAR | BAILINGMOE3 | DEEPSEEK2 | DEEPSEEK32 | GLM_DSA
+            KIMI_LINEAR | BAILINGMOE3 | MISTRAL4 | DEEPSEEK2 | DEEPSEEK32 | GLM_DSA
         ) {
             for n in ["attn_norm", "ffn_norm"] {
                 add(n, &[16])
@@ -814,11 +823,36 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         } else if matches!(arch, INTERNLM2 | GRANITE_SWITCH | OPENELM) {
             add("attn_qkv", &[16, 32])
         } else {
-            add("attn_q", &[16, 16]);
+            add(
+                "attn_q",
+                &[
+                    16,
+                    if arch == SPARK2_5 && i % 2 == 1 {
+                        24
+                    } else {
+                        16
+                    },
+                ],
+            );
             add("attn_k", &[16, 8]);
             add("attn_v", &[16, 8]);
         }
-        add("attn_output", &[if arch == MIMO2 { 12 } else { 16 }, 16]);
+        add(
+            "attn_output",
+            &[
+                if arch == MIMO2 {
+                    12
+                } else if arch == SPARK2_5 && i % 2 == 1 {
+                    24
+                } else {
+                    16
+                },
+                16,
+            ],
+        );
+        if arch == SPARK2_5 {
+            add("attn_gate", &[16, 2 + i as u64 % 2]);
+        }
         if arch == ERGO {
             for key in [
                 "attn_resid_scale",
@@ -1197,6 +1231,8 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        MISTRAL4,
+        SPARK2_5,
         ERGO,
         MAION_CODER,
         DOMYN_EDGE,
@@ -1344,6 +1380,9 @@ fn grouped_query_forward() -> Result<()> {
         } else {
             vec![]
         };
+        if arch == SPARK2_5 {
+            extra = spark_fields(vec![1, 0, 1, 0], 2, 500.);
+        }
         if arch == ERGO {
             extra = ergo_fields(1, 0);
         }
@@ -1401,7 +1440,7 @@ fn grouped_query_forward() -> Result<()> {
         }
         if matches!(
             arch,
-            KIMI_LINEAR | BAILINGMOE3 | DEEPSEEK2 | DEEPSEEK32 | GLM_DSA
+            KIMI_LINEAR | BAILINGMOE3 | MISTRAL4 | DEEPSEEK2 | DEEPSEEK32 | GLM_DSA
         ) {
             extra.extend(latent_fields(arch));
         } else if matches!(arch, MINICPM3 | PLM) {
@@ -3501,5 +3540,50 @@ fn ergo_expert_norms() -> Result<()> {
     }
     assert!(run(5, 0, "", None).is_err());
     assert!(run(2, 0, "", None).is_err());
+    Ok(())
+}
+
+fn spark_fields(mask: Vec<u32>, window: u32, base: f32) -> Vec<(&'static str, Value<'static>)> {
+    vec![
+        (
+            "attention.sliding_window_pattern",
+            Value::Array(4, mask.into_iter().map(Value::U32).collect()),
+        ),
+        ("attention.sliding_window", Value::U32(window)),
+        ("rope.freq_base_swa", Value::F32(base)),
+    ]
+}
+#[test]
+fn spark_head_gates() -> Result<()> {
+    let run = |mask, window, base, omit| {
+        reload_fixture(SPARK2_5, 4, spark_fields(mask, window, base), omit)?
+            .logits(&[2, 3, 7, 9], false)
+    };
+    let mixed = run(vec![1, 0, 1, 0], 2, 500., "-")?;
+    assert_ne!(mixed, run(vec![1, 0, 1, 0], 4, 500., "-")?);
+    assert_ne!(mixed, run(vec![1, 0, 1, 0], 2, 10000., "-")?);
+    assert_eq!(
+        run(vec![0; 4], 2, 500., "-")?,
+        run(vec![0; 4], 4, 10000., "-")?
+    );
+    assert!(run(vec![1; 3], 2, 500., "-").is_err());
+    assert!(run(vec![2; 4], 2, 500., "-").is_err());
+    assert!(run(vec![1; 4], 0, 500., "-").is_err());
+    assert!(run(vec![1; 4], 2, 500., "blk.1.attn_gate.weight").is_err());
+    Ok(())
+}
+#[test]
+fn mistral4_latent_attention() -> Result<()> {
+    let run = |arch, omit| {
+        reload_fixture(arch, 4, latent_fields(arch), omit)?.logits(&[2, 3, 7, 9], false)
+    };
+    assert_eq!(run(MISTRAL4, "-")?, run(DEEPSEEK2, "-")?);
+    for name in [
+        "blk.1.attn_k_b.weight",
+        "blk.2.attn_v_b.weight",
+        "blk.0.attn_kv_a_norm.weight",
+    ] {
+        assert!(run(MISTRAL4, name).is_err());
+    }
     Ok(())
 }

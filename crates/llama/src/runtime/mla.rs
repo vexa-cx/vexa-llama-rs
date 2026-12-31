@@ -24,6 +24,7 @@ fn rotate(v: &mut [f32], l: &Layer, pos: usize, neox: bool) {
 }
 impl Mla {
     // mirrors: src/models/deepseek2.cpp and src/models/deepseek32.cpp
+    // mirrors: src/models/models.h aliases the Mistral 4 graph to DeepSeek 2.
     pub fn step(
         &self,
         g: &CpuGraph,
