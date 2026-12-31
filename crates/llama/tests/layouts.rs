@@ -738,6 +738,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 | BAILINGMOE2
                 | OLMO2
                 | QWEN3
+                | MAINCODER
                 | VLLM_DECISION2
                 | MELLUM
                 | QWEN3MOE
@@ -1100,6 +1101,8 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        MAINCODER,
+        NANBEIGE,
         JAIS,
         PANGU_EMBED,
         CLOVER_MOE,
@@ -3033,6 +3036,68 @@ fn diffusion_shift_override() -> Result<()> {
     assert_eq!(
         model.diffusion_generate(&[1, 3], 127, 1, 1, Blocks(1), 0.)?,
         [best]
+    );
+    Ok(())
+}
+
+#[test]
+fn nanbeige_shared_layers() -> Result<()> {
+    let build = |loops, skip| {
+        reload_fixture(
+            NANBEIGE,
+            2,
+            vec![
+                ("num_loops", Value::U32(loops)),
+                ("skip_loop_final_norm", Value::Bool(skip)),
+            ],
+            "-",
+        )
+    };
+    let ids = [1, 3, 7, 9];
+    let shared = build(2, true)?;
+    let base = shared.logits(&ids, false)?;
+    assert_ne!(base, build(2, false)?.logits(&ids, false)?);
+    assert_ne!(base, build(1, true)?.logits(&ids, false)?);
+    for n in [0, 257, u32::MAX] {
+        assert!(build(n, true).is_err());
+    }
+    // Explicitly duplicate the first two layers as a four-layer reference.
+    let mut bytes = vec![];
+    fixture(NANBEIGE, 4, vec![], "-")?.save(&mut bytes)?;
+    let mut file = gguf::Model::parse(&bytes)?;
+    let source: std::collections::HashMap<_, _> =
+        file.tensors.iter().map(|t| (t.name, t.data)).collect();
+    for t in &mut file.tensors {
+        for (dst, src) in [("blk.2.", "blk.0."), ("blk.3.", "blk.1.")] {
+            if let Some(key) = t.name.strip_prefix(dst) {
+                t.data = source[format!("{src}{key}").as_str()];
+            }
+        }
+    }
+    let unrolled = Model::load_from_reader(file.encode()?.as_slice(), Default::default())?;
+    assert_eq!(base, unrolled.logits(&ids, false)?);
+    let mut s = shared.session(false)?;
+    s.extend(&ids)?;
+    s.truncate(2);
+    assert_eq!(s.extend(&ids[2..])?, base);
+    Ok(())
+}
+
+#[test]
+fn maincoder_rotary_norm() -> Result<()> {
+    let run = |omit| reload_fixture(MAINCODER, 2, vec![], omit)?.logits(&[1, 2, 3], false);
+    run("-")?;
+    for key in ["blk.0.attn_q_norm.weight", "blk.1.attn_k_norm.weight"] {
+        assert!(run(key).is_err());
+    }
+    assert!(
+        reload_fixture(
+            MAINCODER,
+            2,
+            vec![("rope.dimension_count", Value::U32(4))],
+            "-"
+        )
+        .is_err()
     );
     Ok(())
 }

@@ -41,6 +41,7 @@ fn rms(x: &mut [f32], eps: f32, w: &[f32]) {
     }
 }
 struct Layer {
+    normalize_after: bool,
     yarn: Option<Yarn>,
     value_width: usize,
     value_scale: f32,
@@ -252,6 +253,7 @@ impl CpuGraph {
                 | Arch::SMALLTHINKER
                 | Arch::APERTUS
                 | Arch::HUNYUAN_DENSE
+                | Arch::MAINCODER
                 | Arch::HUNYUAN_MOE
                 | Arch::DOTS1
                 | Arch::EXAONE_MOE
@@ -586,7 +588,7 @@ impl CpuGraph {
         }
         let scale = if arch == Arch::JAIS {
             (width as f32).recip()
-        } else if arch == Arch::LLAMA_EMBED {
+        } else if matches!(arch, Arch::LLAMA_EMBED | Arch::NANBEIGE) {
             float("attention.scale", (width as f32).sqrt().recip())?
         } else if grok {
             float("attention.output_scale", 0.088388346)?
@@ -813,7 +815,19 @@ impl CpuGraph {
             }
         }
         let mut layers = vec![];
-        for i in 0..count {
+        // mirrors: src/models/nanbeige.cpp. Repeat physical weights with a separate cache per logical slot.
+        let (slots, normalize_loops) = if arch == Arch::NANBEIGE {
+            let loops = int("num_loops", 0, 1)?;
+            let slots = count
+                .checked_mul(loops)
+                .filter(|n| (1..=512).contains(n))
+                .ok_or_else(|| bad("Nanbeige logical layer count"))?;
+            (slots, int("skip_loop_final_norm", 0, 0)? == 0)
+        } else {
+            (count, false)
+        };
+        for slot in 0..slots {
+            let i = slot % count;
             let heads = if pure {
                 1
             } else {
@@ -1503,6 +1517,7 @@ impl CpuGraph {
                 (width, 1.)
             };
             layers.push(Layer {
+                normalize_after: normalize_loops && i + 1 == count && slot + 1 < slots,
                 yarn: yarn.filter(|_| window == 0),
                 value_width,
                 value_scale,
@@ -1774,6 +1789,8 @@ impl CpuGraph {
                     self.arch,
                     Arch::BAILINGMOE
                         | Arch::LLAMA
+                        | Arch::MAINCODER
+                        | Arch::NANBEIGE
                         | Arch::LLAMA_EMBED
                         | Arch::LLADA
                         | Arch::LLAMA4
@@ -1813,8 +1830,11 @@ impl CpuGraph {
                     .map_or_else(|| theta.sin_cos(), |y| y.rotation(j, theta));
                 (head[a], head[b]) = (head[a] * c - head[b] * s, head[a] * s + head[b] * c);
             }
-            // mirrors: src/models/hunyuan-moe.cpp and hunyuan-vl.cpp
-            if matches!(self.arch, Arch::HUNYUAN_DENSE | Arch::HUNYUAN_MOE) {
+            // mirrors: src/models/hunyuan-moe.cpp and hunyuan-vl.cpp and src/models/maincoder.cpp
+            if matches!(
+                self.arch,
+                Arch::MAINCODER | Arch::HUNYUAN_DENSE | Arch::HUNYUAN_MOE
+            ) {
                 rms(head, self.eps, self.w.expect(name, &[width])?)
             }
         }
@@ -2644,6 +2664,9 @@ impl Session<'_> {
                 }
             }
             add(&mut x, &ff)?;
+            if l.normalize_after {
+                x = g.norm("output_norm", x)?;
+            }
             // mirrors: src/models/qwen3vl.cpp and src/models/qwen3vlmoe.cpp
             if token.is_none() && i < g.deepstack {
                 let width = x.len();

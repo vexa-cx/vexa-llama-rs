@@ -72,6 +72,7 @@ Cohere2MoE supports parallel attention and FFN branches with split or fused rout
 
 Dream, LLaDA and LLaDA-MoE support [bidirectional scoring and iterative generation](#diffusion-generation).
 
+MainCoder applies per-head RMS normalization after adjacent-pair rotary encoding and requires full rotary width. Nanbeige reuses physical weights across `num_loops` passes with a separate KV cache for each logical layer. By default it applies the output normalization between passes. Set `skip_loop_final_norm` to true in GGUF to omit those intermediate normalizations. The last output still receives normalization. The logical depth limit is 512 layers.
 Jais uses biased LayerNorm, fused QKV, optional ALiBi and gated SiLU with inverse head-width attention scaling. The openPangu-Embedded decoder uses rotary attention with a required attention output bias and supports tied embeddings. Llama Embed uses `Context::encode` for dense bidirectional sequences. Its MoE and causal configurations are unsupported. These paths have synthetic CPU tests only.
 
 Clover MoE combines full gated attention with recurrent delta layers. The CPU path accepts an explicit recurrent mask or a positive full-attention interval. Both layer types must be present. Tests exercise shared and routed-only experts, cache replay and invalid dimensions.
@@ -126,7 +127,7 @@ Open a file with `ModelParams { vocab_only: true, ..Default::default() }`. This 
 - `model.hparams()?` returns the typed GGUF fields in the architecture namespace, including unrecognized keys. `model.gguf()?` exposes every namespace. `model.save(writer)?` preserves the original file.
 - `model.arch().layout()` exposes direct metadata and tensor declarations from the supplied source. The key prefix `%s` stands for the GGUF architecture name. Tensor placeholders `{i}` and `{expert}` denote indices.
 - `model.validate_layout()?` checks common fields, expert routing limits, architecture-specific declarations and required weights. The 15 dense and eight BERT-family validators check dimensions. Other architectures use static checks. Conditional weights, alternate representations and dimensions for those architectures still need verification alongside their graphs. Passing this check does not imply that a production checkpoint can run.
-- `model.arch().check_graph()` resolves the same builder as normal loading. 124 architectures have a CPU builder. The remaining 64 recognized variants return `Error::Arch` with the missing graph name. The file loader wraps this in `std::io::Error` for compatibility. `Arch::UNKNOWN` is separate from the 188 names.
+- `model.arch().check_graph()` resolves the same builder as normal loading. 126 architectures have a CPU builder. The remaining 62 recognized variants return `Error::Arch` with the missing graph name. The file loader wraps this in `std::io::Error` for compatibility. `Arch::UNKNOWN` is separate from the 188 names.
 
 The catalog has model-specific declarations for 186 architectures. CLIP is a quantization-only placeholder in the upstream model factory. GPTJ has an enum name and no factory entry in this release. Neither supplies a tensor layout here. KOLIBRI1 shares BIENENELFE1's loader in the supplied release.
 

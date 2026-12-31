@@ -71,7 +71,7 @@ def schema(name):
         if line.startswith("}"):
             if stack:
                 stack.pop()
-        single_loop = re.match(r"for\s*\(\s*(int|uint32_t) (i|il)\s*=\s*0;\s*\2\s*<\s*n_layer;", line)
+        single_loop = re.match(r"for\s*\(\s*(int|uint32_t) (i|il)\s*=\s*0;\s*\2\s*<\s*(?:n_layer|n_phys);", line)
         if line.endswith("{"):
             stack.append(bool(single_loop))
         if "create_tensor_gate_up_exps(" in line:
@@ -193,6 +193,7 @@ for variant in arch:
         'LLAMA',
         'LLAMA4',
         'LLAMA_EMBED',
+        'MAINCODER',
         'MAMBA',
         'MAMBA2',
         'MELLUM',
@@ -205,6 +206,7 @@ for variant in arch:
         'MISTRAL3',
         'MODERN_BERT',
         'MPT',
+        'NANBEIGE',
         'NEMOTRON',
         'NEMOTRON_H',
         'NEMOTRON_H_MOE',
