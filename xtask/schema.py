@@ -198,6 +198,7 @@ for variant in arch:
         'LLAMA4',
         'LLAMA_EMBED',
         'MAINCODER',
+        'MAION_CODER',
         'MAMBA',
         'MAMBA2',
         'MAPLE',

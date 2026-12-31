@@ -297,17 +297,25 @@ impl CpuGraph {
         {
             return Err(bad("Bienenelfe expert settings"));
         }
+        // mirrors: src/models/maion-coder.cpp::load_arch_hparams
+        let maion = arch == Arch::MAION_CODER;
+        let local_rope = is_bienenelfe || maion || arch == Arch::MAPLE;
+        if maion
+            && (int("interleave_moe_layer_step", 0, 0)? == 0 || int("moe_latent_size", 0, 0)? == 0)
+        {
+            return Err(bad("Maion expert schedule"));
+        }
         // mirrors: src/models/maple.cpp::load_arch_hparams
-        if is_bienenelfe || arch == Arch::MAPLE {
+        if local_rope {
             let mask = "attention.sliding_window_pattern";
             if !matches!(meta(mask),Some(Value::Array(_,v)) if v.len()==count)
                 || int("attention.sliding_window", 0, 0)? == 0
                 || rot != width
             {
-                return Err(bad("local attention attention layout"));
+                return Err(bad("local attention layout"));
             }
             for i in 0..count {
-                if int(mask, i, 2)? > 1 || int("expert_feed_forward_length", i, 0)? == 0 {
+                if int(mask, i, 2)? > 1 || !maion && int("expert_feed_forward_length", i, 0)? == 0 {
                     return Err(bad("local attention layer metadata"));
                 }
             }
@@ -405,7 +413,7 @@ impl CpuGraph {
         } else {
             eps
         };
-        let used = if arch == Arch::NEMOTRON_H_MOE {
+        let used = if maion || arch == Arch::NEMOTRON_H_MOE {
             let mut max_used = 0;
             for i in 0..count {
                 max_used = max_used.max(int("expert_used_count", i, 0)?);
@@ -436,6 +444,7 @@ impl CpuGraph {
                     | Arch::MELLUM
                     | Arch::LAGUNA
                     | Arch::MAPLE
+                    | Arch::MAION_CODER
                     | Arch::BIENENELFE1
                     | Arch::KOLIBRI1
                     | Arch::QWEN3MOE
@@ -1049,7 +1058,7 @@ impl CpuGraph {
             // mirrors: src/models/llama4.cpp::load_arch_hparams
             let llama4 = arch == Arch::LLAMA4;
             // mirrors: src/models/ernie4-5-moe.cpp
-            let step = if llama4 || arch == Arch::ERNIE4_5_MOE {
+            let step = if maion || llama4 || arch == Arch::ERNIE4_5_MOE {
                 int("interleave_moe_layer_step", 0, 0)?
             } else {
                 1
@@ -1150,12 +1159,40 @@ impl CpuGraph {
             } else {
                 routed
             };
-            let experts_used = if arch == Arch::NEMOTRON_H_MOE {
+            let experts_used = if maion || arch == Arch::NEMOTRON_H_MOE {
                 int("expert_used_count", i, 0)?
             } else {
                 used
             };
-            if routed && arch == Arch::NEMOTRON_H_MOE {
+            // mirrors: src/models/maion-coder.cpp. The router sees the full residual width.
+            if maion {
+                let latent = int("moe_latent_size", 0, 0)?;
+                if routed {
+                    let n = int("expert_feed_forward_length", i, 0)?;
+                    if n == 0 || experts_used == 0 {
+                        return Err(bad("Maion expert width or active count"));
+                    }
+                    w.expect(&format!("{prefix}.ffn_gate_inp.weight"), &[d, experts])?;
+                    w.expect(&format!("{prefix}.ffn_latent_down.weight"), &[d, latent])?;
+                    w.expect(&format!("{prefix}.ffn_latent_up.weight"), &[latent, d])?;
+                    for key in ["gate", "up"] {
+                        w.expect(
+                            &format!("{prefix}.ffn_{key}_exps.weight"),
+                            &[latent, n, experts],
+                        )?;
+                    }
+                    w.expect(
+                        &format!("{prefix}.ffn_down_exps.weight"),
+                        &[n, latent, experts],
+                    )?;
+                } else {
+                    let n = int("feed_forward_length", i, 0)?;
+                    for key in ["gate", "up"] {
+                        w.expect(&format!("{prefix}.ffn_{key}.weight"), &[d, n])?;
+                    }
+                    w.expect(&format!("{prefix}.ffn_down.weight"), &[n, d])?;
+                }
+            } else if routed && arch == Arch::NEMOTRON_H_MOE {
                 let used = experts_used;
                 let gate = format!("{prefix}.ffn_gate_inp.weight");
                 let count = w
@@ -1394,16 +1431,14 @@ impl CpuGraph {
                 (window, base)
             };
             // mirrors: src/models/lfm2.cpp and lfm3.cpp
-            let (window, base) = if (is_bienenelfe || matches!(arch, Arch::LFM3 | Arch::MAPLE))
-                && int(pattern, i, 0)? != 0
-            {
+            let (window, base) = if (local_rope || arch == Arch::LFM3) && int(pattern, i, 0)? != 0 {
                 let n = int("attention.sliding_window", 0, 0)?;
                 if n == 0 {
                     return Err(bad("LFM3 window"));
                 }
                 (
                     n,
-                    if is_bienenelfe {
+                    if is_bienenelfe || maion {
                         base
                     } else {
                         float("rope.freq_base_swa", base)?
@@ -1485,7 +1520,7 @@ impl CpuGraph {
                 }
             }
             let rope = rope
-                && (!is_bienenelfe && arch != Arch::MAPLE || int(pattern, i, 0)? != 0)
+                && (!local_rope || int(pattern, i, 0)? != 0)
                 && (arch != Arch::COHERE2MOE
                     || cohere_local
                     || i < int("leading_dense_block_count", 0, 0)?)
@@ -1654,7 +1689,7 @@ impl CpuGraph {
             logit_scale,
             mla,
             gemma,
-            post: post || is_bienenelfe || arch == Arch::DOMYN_EDGE,
+            post: post || maion || is_bienenelfe || arch == Arch::DOMYN_EDGE,
             attn_cap,
             final_cap,
             scale,
@@ -1863,6 +1898,7 @@ impl CpuGraph {
                     | Arch::LAGUNA
                     | Arch::FLINT
                     | Arch::MAPLE
+                    | Arch::MAION_CODER
                     | Arch::BIENENELFE1
                     | Arch::KOLIBRI1
                     | Arch::QWEN3MOE
@@ -2078,6 +2114,7 @@ impl CpuGraph {
                 Arch::DOMYN_EDGE
                     | Arch::EXAONE_MOE
                     | Arch::MAPLE
+                    | Arch::MAION_CODER
                     | Arch::BIENENELFE1
                     | Arch::KOLIBRI1
                     | Arch::FLINT
@@ -2411,8 +2448,9 @@ impl CpuGraph {
         let mut dense = vec![];
         let expert;
         // mirrors: src/models/arctic.cpp, separate dense and expert inputs
-        let latent =
-            self.arch == Arch::NEMOTRON_H_MOE && self.w.has(&format!("{p}.ffn_latent_down.weight"));
+        let latent = self.arch == Arch::MAION_CODER
+            || self.arch == Arch::NEMOTRON_H_MOE
+                && self.w.has(&format!("{p}.ffn_latent_down.weight"));
         let (input, x) = if latent {
             expert = self.w.linear(&format!("{p}.ffn_latent_down"), x, None)?;
             (x, expert.as_slice())
@@ -2505,10 +2543,10 @@ impl CpuGraph {
             }
             add(&mut out, &y)?
         }
+        if latent {
+            out = self.w.linear(&format!("{p}.ffn_latent_up"), &out, None)?;
+        }
         if self.arch == Arch::NEMOTRON_H_MOE {
-            if latent {
-                out = self.w.linear(&format!("{p}.ffn_latent_up"), &out, None)?;
-            }
             add(&mut out, &run(None, input, "_shexp")?)?;
         }
         if self.arch == Arch::ARCTIC {

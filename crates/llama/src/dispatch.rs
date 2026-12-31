@@ -169,7 +169,7 @@ pub(crate) fn builder(arch: Arch) -> Result<Builder, Error> {
         Arch::SPARK2_5 => Err(Error::Arch("graph not ported: SPARK2_5".into())),
         Arch::LLAMA_EMBED => Ok(CpuGraph::build),
         Arch::MAINCODER => Ok(CpuGraph::build),
-        Arch::MAION_CODER => Err(Error::Arch("graph not ported: MAION_CODER".into())),
+        Arch::MAION_CODER => Ok(CpuGraph::build),
         Arch::KIMI_LINEAR => Ok(CpuGraph::build),
         Arch::KIMI_K3 => Err(Error::Arch("graph not ported: KIMI_K3".into())),
         Arch::KIMI_K31 => Err(Error::Arch("graph not ported: KIMI_K31".into())),

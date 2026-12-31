@@ -118,6 +118,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             | STEP35
             | MIMO2
             | MAPLE
+            | MAION_CODER
             | BIENENELFE1
             | KOLIBRI1
             | MELLUM
@@ -776,6 +777,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 | VLLM_DECISION2
                 | MELLUM
                 | MAPLE
+                | MAION_CODER
                 | BIENENELFE1
                 | KOLIBRI1
                 | QWEN3MOE
@@ -815,6 +817,19 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             add("attn_v", &[16, 8]);
         }
         add("attn_output", &[if arch == MIMO2 { 12 } else { 16 }, 16]);
+        if arch == MAION_CODER {
+            add("post_attention_norm", &[16]);
+            add("post_ffw_norm", &[16]);
+            if i % 2 == 1 {
+                add("ffn_gate_inp", &[16, 4]);
+                add("ffn_latent_down", &[16, 6]);
+                add("ffn_latent_up", &[6, 16]);
+                add("ffn_gate_exps", &[6, 20, 4]);
+                add("ffn_up_exps", &[6, 20, 4]);
+                add("ffn_down_exps", &[20, 6, 4]);
+                continue;
+            }
+        }
         if matches!(arch, STEP35 | MIMO2) && i % 2 == 1 {
             add("ffn_gate_inp", &[16, 4]);
             add("ffn_gate_exps", &[16, 20, 4]);
@@ -1156,6 +1171,7 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        MAION_CODER,
         DOMYN_EDGE,
         BIENENELFE1,
         KOLIBRI1,
@@ -1301,6 +1317,9 @@ fn grouped_query_forward() -> Result<()> {
         } else {
             vec![]
         };
+        if arch == MAION_CODER {
+            extra = maion_fields(2, 6, 2);
+        }
         if arch == DOMYN_EDGE {
             extra = domyn_fields(4, 2, vec![1, 0, 0, 1]);
         }
@@ -3352,5 +3371,56 @@ fn domyn_independent_masks() -> Result<()> {
     assert!(run(4, 0, vec![1; 4]).is_err());
     assert!(run(4, 2, vec![1; 3]).is_err());
     assert!(run(4, 2, vec![2; 4]).is_err());
+    Ok(())
+}
+
+fn maion_fields(step: u32, latent: u32, active: u32) -> Vec<(&'static str, Value<'static>)> {
+    let mut fields = maple_fields(vec![1, 0, 0, 1], 0.);
+    fields.retain(|(k, _)| {
+        !matches!(
+            *k,
+            "swiglu_clamp_exp" | "expert_used_count" | "expert_feed_forward_length"
+        )
+    });
+    fields.extend([
+        ("interleave_moe_layer_step", Value::U32(step)),
+        ("moe_latent_size", Value::U32(latent)),
+        (
+            "expert_used_count",
+            Value::Array(4, [0, 1, 0, active].into_iter().map(Value::U32).collect()),
+        ),
+        (
+            "expert_feed_forward_length",
+            Value::Array(4, [0, 20, 0, 20].into_iter().map(Value::U32).collect()),
+        ),
+    ]);
+    fields
+}
+
+#[test]
+fn maion_latent_routing() -> Result<()> {
+    let run = |step, latent, active, omit| {
+        reload_fixture(MAION_CODER, 4, maion_fields(step, latent, active), omit)?
+            .logits(&[2, 3, 7, 9], false)
+    };
+    assert_ne!(run(2, 6, 2, "-")?, run(2, 6, 1, "-")?);
+    for (step, latent, active) in [
+        (0, 6, 2),
+        (3, 6, 2),
+        (2, 0, 2),
+        (2, 8, 2),
+        (2, 6, 0),
+        (2, 6, 5),
+    ] {
+        assert!(run(step, latent, active, "-").is_err());
+    }
+    for key in [
+        "blk.1.ffn_latent_down.weight",
+        "blk.3.ffn_latent_up.weight",
+        "blk.0.ffn_gate.weight",
+        "blk.1.ffn_gate_inp.weight",
+    ] {
+        assert!(run(2, 6, 2, key).is_err());
+    }
     Ok(())
 }

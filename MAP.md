@@ -2132,7 +2132,7 @@
 | `src/models/llama.cpp` | `llama` | partial — single_llama_layer, dense_rope, dense_layers, dense_missing, golden_generation, quantized_generation, incremental_reference, grouped_query_forward |
 | `src/models/llama4.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/maincoder.cpp` | `llama` | partial — maincoder_rotary_norm, grouped_query_forward |
-| `src/models/maion-coder.cpp` | `llama` | todo |
+| `src/models/maion-coder.cpp` | `llama` | partial — grouped_query_forward, maion_latent_routing |
 | `src/models/mamba-base.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/mamba.cpp` | `llama` | partial — grouped_query_forward, recurrent_declarations |
 | `src/models/mamba2.cpp` | `llama` | partial — grouped_query_forward |
