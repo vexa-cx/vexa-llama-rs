@@ -119,7 +119,7 @@ pub(crate) fn builder(arch: Arch) -> Result<Builder, Error> {
         Arch::GRANITE_SWA => Ok(CpuGraph::build),
         Arch::CHAMELEON => Ok(CpuGraph::build),
         Arch::WAVTOKENIZER_DEC => Err(Error::Arch("graph not ported: WAVTOKENIZER_DEC".into())),
-        Arch::PLM => Err(Error::Arch("graph not ported: PLM".into())),
+        Arch::PLM => Ok(CpuGraph::build),
         Arch::BAILINGMOE => Ok(CpuGraph::build),
         Arch::BAILINGMOE2 => Ok(CpuGraph::build),
         Arch::BAILINGMOE3 => Ok(CpuGraph::build),

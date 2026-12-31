@@ -61,7 +61,8 @@ impl Mla {
         let mut key = g.norm(&format!("{p}.attn_kv_a_norm"), kv)?;
         // mirrors: src/models/minicpm3.cpp. Expand the fused KV projection
         // before caching, with a shared positional key suffix on each head.
-        if mini {
+        // mirrors: src/models/plm.cpp uses adjacent pairs in the rotary suffix.
+        if mini || g.arch == crate::Arch::PLM {
             let kv = proj("attn_kv_b", &key)?;
             let content = l.width - l.rot;
             let stride = content
@@ -82,7 +83,7 @@ impl Mla {
             let mut out = vec![];
             for (h, query) in q.chunks_exact(l.width).enumerate() {
                 let mut query = query.to_vec();
-                rotate(&mut query[content..], l, pos, true);
+                rotate(&mut query[content..], l, pos, mini);
                 let mut y = vec![0.; self.value];
                 let mut peak = f32::NEG_INFINITY;
                 let mut z = 0.;

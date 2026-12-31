@@ -226,7 +226,7 @@ impl CpuGraph {
         let deep = hybrid_mla
             || matches!(
                 arch,
-                Arch::DEEPSEEK2 | Arch::DEEPSEEK32 | Arch::GLM_DSA | Arch::MINICPM3
+                Arch::DEEPSEEK2 | Arch::DEEPSEEK32 | Arch::GLM_DSA | Arch::MINICPM3 | Arch::PLM
             );
         let width = int("attention.key_length", 0, d / h)?;
         let width = if deep {
@@ -2218,7 +2218,8 @@ impl CpuGraph {
             // mirrors: src/models/arcee.cpp, jais2.cpp and nemotron.cpp
             if matches!(
                 self.arch,
-                Arch::ARCEE
+                Arch::PLM
+                    | Arch::ARCEE
                     | Arch::JAIS2
                     | Arch::NEMOTRON
                     | Arch::NEMOTRON_H
@@ -2756,7 +2757,7 @@ impl Session<'_> {
             Vec::new()
         } else {
             g.w.linear(
-                if g.w.has("output.weight") {
+                if g.arch != Arch::PLM && g.w.has("output.weight") {
                     "output"
                 } else {
                     "token_embd"

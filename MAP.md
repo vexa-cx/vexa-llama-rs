@@ -2176,7 +2176,7 @@
 | `src/models/plamo.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/plamo2.cpp` | `llama` | todo |
 | `src/models/plamo3.cpp` | `llama` | todo |
-| `src/models/plm.cpp` | `llama` | todo |
+| `src/models/plm.cpp` | `llama` | partial — grouped_query_forward, plm_projection |
 | `src/models/pockettts.cpp` | `llama` | todo |
 | `src/models/qwen.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/qwen2.cpp` | `llama` | partial — dense_layers, dense_qwen, dense_missing, dense_variants, bad_layout_fields, grouped_query_forward |

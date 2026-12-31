@@ -15,7 +15,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         ("attention.head_count", Value::U32(2)),
         (
             "attention.head_count_kv",
-            Value::U32(if matches!(arch, OLMOE | DEEPSEEK2OCR | MINICPM3) {
+            Value::U32(if matches!(arch, OLMOE | DEEPSEEK2OCR | MINICPM3 | PLM) {
                 2
             } else {
                 1
@@ -431,17 +431,23 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             }
             continue;
         }
-        if arch == MINICPM3 {
+        if matches!(arch, MINICPM3 | PLM) {
             add("attn_norm", &[16]);
-            add("attn_q_a", &[16, 6]);
-            add("attn_q_a_norm", &[6]);
-            add("attn_q_b", &[6, 16]);
+            if arch == PLM {
+                add("attn_q", &[16, 16]);
+            } else {
+                add("attn_q_a", &[16, 6]);
+                add("attn_q_a_norm", &[6]);
+                add("attn_q_b", &[6, 16]);
+            }
             add("attn_kv_a_mqa", &[16, 10]);
             add("attn_kv_a_norm", &[6]);
             add("attn_kv_b", &[6, 18]);
             add("attn_output", &[10, 16]);
             add("ffn_norm", &[16]);
-            add("ffn_gate", &[16, 40]);
+            if arch == MINICPM3 {
+                add("ffn_gate", &[16, 40]);
+            }
             add("ffn_up", &[16, 40]);
             add("ffn_down", &[40, 16]);
             continue;
@@ -1110,6 +1116,7 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        PLM,
         CHAMELEON,
         TALKIE,
         MAINCODER,
@@ -1296,9 +1303,11 @@ fn grouped_query_forward() -> Result<()> {
             KIMI_LINEAR | BAILINGMOE3 | DEEPSEEK2 | DEEPSEEK32 | GLM_DSA
         ) {
             extra.extend(latent_fields(arch));
-        } else if arch == MINICPM3 {
+        } else if matches!(arch, MINICPM3 | PLM) {
+            if arch == MINICPM3 {
+                extra.push(("attention.q_lora_rank", Value::U32(6)));
+            }
             extra.extend([
-                ("attention.q_lora_rank", Value::U32(6)),
                 ("attention.kv_lora_rank", Value::U32(6)),
                 ("attention.value_length", Value::U32(5)),
                 ("rope.dimension_count", Value::U32(4)),
@@ -3159,5 +3168,28 @@ fn talkie_embedding_skip() -> Result<()> {
     for (x, y) in base.iter().zip(run(0.5, "")?) {
         assert_eq!(x * 0.5, y);
     }
+    Ok(())
+}
+
+#[test]
+fn plm_projection() -> Result<()> {
+    let run = |rank, value, rot, omit| {
+        reload_fixture(
+            PLM,
+            4,
+            vec![
+                ("attention.kv_lora_rank", Value::U32(rank)),
+                ("attention.value_length", Value::U32(value)),
+                ("rope.dimension_count", Value::U32(rot)),
+            ],
+            omit,
+        )?
+        .logits(&[2, 3, 7], false)
+    };
+    assert!(run(6, 5, 4, "-")?.iter().all(|v| v.is_finite()));
+    assert!(run(5, 5, 4, "-").is_err());
+    assert!(run(6, 6, 4, "-").is_err());
+    assert!(run(6, 5, 8, "-").is_err());
+    assert!(run(6, 5, 4, "blk.0.attn_q.weight").is_err());
     Ok(())
 }
