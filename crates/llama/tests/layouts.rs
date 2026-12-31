@@ -108,7 +108,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
     }
     if matches!(arch, LFM2 | LFM2MOE) {
         weights.push(("token_embd_norm.weight".into(), vec![16]));
-    } else if arch != OLMO {
+    } else if !matches!(arch, OLMO | TALKIE) {
         weights.push(("output_norm.weight".into(), vec![16]))
     }
     if matches!(
@@ -134,6 +134,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             | OLMOE
             | PLAMO
             | OLMO2
+            | TALKIE
             | INTERNLM2
             | QWEN2MOE
             | DBRX
@@ -706,7 +707,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 add("attn_q_norm", &[8, 2]);
                 add("attn_k_norm", &[8, 1]);
             }
-        } else if !matches!(arch, EXAONE4 | OLMO | OLMO2) {
+        } else if !matches!(arch, TALKIE | EXAONE4 | OLMO | OLMO2) {
             add("attn_norm", &[16]);
             add(
                 if matches!(arch, OPENAI_MOE | SEED_OSS | GLM4_MOE) {
@@ -716,6 +717,14 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 },
                 &[16],
             )
+        }
+        if arch == TALKIE {
+            add("attn_q_norm", &[1, 2]);
+            add("layer_output_scale", &[1]);
+        }
+        if arch == CHAMELEON {
+            add("attn_q_norm", &[8, 2]);
+            add("attn_k_norm", &[8, 1]);
         }
         if matches!(arch, GEMMA2 | GEMMA3 | EXAONE4 | GEMMA_EMBEDDING | OLMO2) {
             add("post_attention_norm", &[16]);
@@ -1101,6 +1110,8 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        CHAMELEON,
+        TALKIE,
         MAINCODER,
         NANBEIGE,
         JAIS,
@@ -1322,7 +1333,7 @@ fn grouped_query_forward() -> Result<()> {
                 ("expert_used_count", Value::U32(2)),
             ]);
         }
-        if matches!(arch, COMMAND_R | COHERE2 | COHERE2MOE) {
+        if matches!(arch, TALKIE | COMMAND_R | COHERE2 | COHERE2MOE) {
             extra.push(("logit_scale", Value::F32(0.5)));
         }
         if matches!(arch, COHERE2 | COHERE2MOE) {
@@ -3099,5 +3110,54 @@ fn maincoder_rotary_norm() -> Result<()> {
         )
         .is_err()
     );
+    Ok(())
+}
+
+#[test]
+fn chameleon_text_head() -> Result<()> {
+    let run = |swin, bias| {
+        let mut bytes = vec![];
+        fixture(CHAMELEON, 2, vec![("swin_norm", Value::Bool(swin))], "-")?.save(&mut bytes)?;
+        let mut file = gguf::Model::parse(&bytes)?;
+        let shift = 0.25f32.to_le_bytes().repeat(16);
+        if bias {
+            file.tensors.push(Tensor {
+                name: "blk.0.attn_q_norm.bias",
+                dims: vec![8, 2],
+                dtype: 0,
+                data: &shift,
+            });
+        }
+        Model::load_from_reader(file.encode()?.as_slice(), Default::default())?
+            .logits(&[1, 2, 3], false)
+    };
+    let base = run(false, false)?;
+    assert!(base[..4].iter().all(|x| *x > f32::MIN));
+    assert!(base[4..].iter().all(|x| *x == f32::MIN));
+    assert_ne!(base, run(true, false)?);
+    assert_ne!(base, run(false, true)?);
+    Ok(())
+}
+
+#[test]
+fn talkie_embedding_skip() -> Result<()> {
+    let run = |scale, zero: &str| {
+        let mut bytes = vec![];
+        fixture(TALKIE, 2, vec![("logit_scale", Value::F32(scale))], "-")?.save(&mut bytes)?;
+        let mut file = gguf::Model::parse(&bytes)?;
+        let zeros = [0u8; 8];
+        if !zero.is_empty() {
+            let t = file.tensors.iter_mut().find(|t| t.name == zero).unwrap();
+            t.data = &zeros[..t.data.len()];
+        }
+        Model::load_from_reader(file.encode()?.as_slice(), Default::default())?
+            .logits(&[1, 2, 3], false)
+    };
+    let base = run(1., "")?;
+    assert_ne!(base, run(1., "blk.0.layer_output_scale.weight")?);
+    assert_ne!(base, run(1., "blk.0.attn_q_norm.weight")?);
+    for (x, y) in base.iter().zip(run(0.5, "")?) {
+        assert_eq!(x * 0.5, y);
+    }
     Ok(())
 }

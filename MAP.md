@@ -2038,7 +2038,7 @@
 | `src/models/bienenelfe1.cpp` | `llama` | todo |
 | `src/models/bitnet.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/bloom.cpp` | `llama` | partial — grouped_query_forward |
-| `src/models/chameleon.cpp` | `llama` | todo |
+| `src/models/chameleon.cpp` | `llama` | partial — chameleon_text_head, grouped_query_forward |
 | `src/models/chatglm.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/clef-omni.cpp` | `llama` | todo |
 | `src/models/clef.cpp` | `llama` | todo |
@@ -2211,7 +2211,7 @@
 | `src/models/step35.cpp` | `llama` | partial — grouped_query_forward, step35_head_gates |
 | `src/models/t5.cpp` | `llama` | todo |
 | `src/models/t5encoder.cpp` | `llama` | todo |
-| `src/models/talkie.cpp` | `llama` | todo |
+| `src/models/talkie.cpp` | `llama` | partial — talkie_embedding_skip, grouped_query_forward |
 | `src/models/tiny-voca.cpp` | `llama` | todo |
 | `src/models/vllm-decision2.cpp` | `llama` | partial — decision_head, decision_closed_form |
 | `src/models/wavtokenizer-dec.cpp` | `llama` | todo |

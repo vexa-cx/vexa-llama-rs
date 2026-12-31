@@ -34,6 +34,12 @@ fn add(x: &mut [f32], y: &[f32]) -> Result<()> {
     }
     Ok(())
 }
+fn unit_rms(x: &mut [f32], eps: f32, gain: f32) {
+    let scale = gain / (dot(x, x) / x.len() as f32 + eps).sqrt();
+    for v in x {
+        *v *= scale;
+    }
+}
 fn rms(x: &mut [f32], eps: f32, w: &[f32]) {
     let scale = (dot(x, x) / x.len() as f32 + eps).sqrt().recip();
     for (a, b) in x.iter_mut().zip(w) {
@@ -105,6 +111,7 @@ pub(crate) struct CpuGraph {
     deepstack: usize,
     per: usize,
     kq_norm: bool,
+    swin: bool,
     cohere_ln: bool,
     decision_eps: Option<f32>,
     eps: f32,
@@ -253,6 +260,8 @@ impl CpuGraph {
                 | Arch::SMALLTHINKER
                 | Arch::APERTUS
                 | Arch::HUNYUAN_DENSE
+                | Arch::CHAMELEON
+                | Arch::TALKIE
                 | Arch::MAINCODER
                 | Arch::HUNYUAN_MOE
                 | Arch::DOTS1
@@ -601,8 +610,10 @@ impl CpuGraph {
         let mut residual = 1.;
         let mut embedding_scale = embedding_scale;
         // mirrors: src/models/command-r.cpp and cohere2.cpp
-        let mut logit_scale = if matches!(arch, Arch::COMMAND_R | Arch::COHERE2 | Arch::COHERE2MOE)
-        {
+        let mut logit_scale = if matches!(
+            arch,
+            Arch::TALKIE | Arch::COMMAND_R | Arch::COHERE2 | Arch::COHERE2MOE
+        ) {
             float("logit_scale", 1.)?
         } else {
             logit_scale
@@ -920,6 +931,10 @@ impl CpuGraph {
                 return Err(bad("GQA"));
             }
             let prefix = format!("blk.{i}");
+            if arch == Arch::TALKIE {
+                w.expect(&format!("{prefix}.attn_q_norm.weight"), &[1, heads])?;
+                w.expect(&format!("{prefix}.layer_output_scale.weight"), &[1])?;
+            }
             // mirrors: src/models/afmoe.cpp
             // mirrors: src/models/laguna.cpp, XS.2 per-head or M.1 per-channel
             if arch == Arch::LAGUNA {
@@ -1592,6 +1607,7 @@ impl CpuGraph {
             deepstack,
             per,
             kq_norm: arch == Arch::LLAMA4 && experts != 128,
+            swin: arch == Arch::CHAMELEON && int("swin_norm", 0, 0)? != 0,
             decision_eps,
             eps,
             cohere_ln,
@@ -1635,6 +1651,11 @@ impl CpuGraph {
     }
     fn norm(&self, name: &str, mut x: Vec<f32>) -> Result<Vec<f32>> {
         // mirrors: src/models/olmo.cpp (parameter-free LayerNorm)
+        // mirrors: src/models/talkie.cpp, parameter-free RMS normalization
+        if self.arch == Arch::TALKIE {
+            unit_rms(&mut x, self.eps, 1.);
+            return Ok(x);
+        }
         if self.arch == Arch::OLMO {
             let mean = x.iter().sum::<f32>() / x.len() as f32;
             for a in &mut x {
@@ -1790,6 +1811,7 @@ impl CpuGraph {
                     Arch::BAILINGMOE
                         | Arch::LLAMA
                         | Arch::MAINCODER
+                        | Arch::CHAMELEON
                         | Arch::NANBEIGE
                         | Arch::LLAMA_EMBED
                         | Arch::LLADA
@@ -1910,7 +1932,10 @@ impl CpuGraph {
             }
         }
         // mirrors: src/models/stablelm.cpp, optional per-head LayerNorm
-        if matches!(self.arch, Arch::STABLELM | Arch::COMMAND_R) {
+        if matches!(
+            self.arch,
+            Arch::CHAMELEON | Arch::STABLELM | Arch::COMMAND_R
+        ) {
             for (name, v, count) in [("q", &mut q, l.heads), ("k", &mut k, l.kv)] {
                 let key = format!("{p}.attn_{name}_norm.weight");
                 if self.w.has(&key) {
@@ -1920,7 +1945,21 @@ impl CpuGraph {
                         for a in &mut *head {
                             *a -= mean
                         }
-                        rms(head, self.eps, scale)
+                        rms(
+                            head,
+                            if self.arch == Arch::CHAMELEON {
+                                0.
+                            } else {
+                                self.eps
+                            },
+                            scale,
+                        );
+                    }
+                    if self.arch == Arch::CHAMELEON {
+                        let bias = format!("{p}.attn_{name}_norm.bias");
+                        if self.w.has(&bias) {
+                            add(v, self.w.expect(&bias, &[l.width, count])?)?;
+                        }
                     }
                 }
             }
@@ -1962,6 +2001,17 @@ impl CpuGraph {
         if l.rope || matches!(self.arch, Arch::EXAONE_MOE | Arch::FLINT | Arch::AFMOE) {
             self.rotate(&mut q, &format!("{p}.attn_q_norm.weight"), pos, l)?;
             self.rotate(&mut k, &format!("{p}.attn_k_norm.weight"), pos, l)?;
+            if self.arch == Arch::TALKIE {
+                let scales = self
+                    .w
+                    .expect(&format!("{p}.attn_q_norm.weight"), &[1, l.heads])?;
+                for (head, scale) in q.chunks_exact_mut(l.width).zip(scales) {
+                    unit_rms(head, self.eps, *scale);
+                }
+                for head in k.chunks_exact_mut(l.width) {
+                    unit_rms(head, self.eps, 1.);
+                }
+            }
             if self.kq_norm {
                 for h in q
                     .chunks_exact_mut(l.width)
@@ -2507,6 +2557,12 @@ impl Session<'_> {
         if matches!(g.arch, Arch::RWKV6 | Arch::RWKV7 | Arch::BLOOM) {
             x = g.norm("token_embd_norm", x)?;
         }
+        let talkie_skip = if g.arch == Arch::TALKIE {
+            unit_rms(&mut x, g.eps, 1.);
+            Some(x.clone())
+        } else {
+            None
+        };
         let mut first = vec![];
         let mut pending = Vec::new();
         let mut recurrent_rows = vec![];
@@ -2547,7 +2603,7 @@ impl Session<'_> {
                 None
             };
             let arctic = (g.arch == Arch::ARCTIC).then(|| x.clone());
-            let a = if matches!(g.arch, Arch::EXAONE4 | Arch::OLMO2) {
+            let a = if g.swin || matches!(g.arch, Arch::EXAONE4 | Arch::OLMO2) {
                 x.clone()
             } else {
                 g.norm(&format!("{p}.attn_norm"), x.clone())?
@@ -2571,7 +2627,9 @@ impl Session<'_> {
                     self.flash,
                 )?
             };
-            let mut y = if g.arch == Arch::GROK {
+            let mut y = if g.swin {
+                g.norm(&format!("{p}.attn_norm"), y)?
+            } else if g.arch == Arch::GROK {
                 g.norm(&format!("{p}.attn_output_norm"), y)?
             } else if g.post
                 || g.arch == Arch::AFMOE
@@ -2621,7 +2679,9 @@ impl Session<'_> {
             } else {
                 "ffn_norm"
             };
-            let mut b = if matches!(g.arch, Arch::EXAONE4 | Arch::OLMO2) {
+            let mut b = if g.swin {
+                y
+            } else if matches!(g.arch, Arch::EXAONE4 | Arch::OLMO2) {
                 x.clone()
             } else if let Some(v) = parallel {
                 v
@@ -2643,27 +2703,35 @@ impl Session<'_> {
                 *v *= 1. + a
             }
             let ff = g.ff(l, &b, arctic.as_deref().unwrap_or(&x), slot)?;
-            let mut ff =
-                if g.arch == Arch::GROK && g.w.has(&format!("{p}.layer_output_norm.weight")) {
-                    g.norm(&format!("{p}.layer_output_norm"), ff)?
-                } else if g.post
-                    || g.arch == Arch::AFMOE
-                    || l.lfm_post
-                    || matches!(
-                        g.arch,
-                        Arch::EXAONE4 | Arch::GROK | Arch::OLMO2 | Arch::GLM4
-                    )
-                {
-                    g.norm(&format!("{p}.post_ffw_norm"), ff)?
-                } else {
-                    ff
-                };
+            let mut ff = if g.swin {
+                g.norm(&format!("{p}.ffn_norm"), ff)?
+            } else if g.arch == Arch::GROK && g.w.has(&format!("{p}.layer_output_norm.weight")) {
+                g.norm(&format!("{p}.layer_output_norm"), ff)?
+            } else if g.post
+                || g.arch == Arch::AFMOE
+                || l.lfm_post
+                || matches!(
+                    g.arch,
+                    Arch::EXAONE4 | Arch::GROK | Arch::OLMO2 | Arch::GLM4
+                )
+            {
+                g.norm(&format!("{p}.post_ffw_norm"), ff)?
+            } else {
+                ff
+            };
             if g.residual != 1. {
                 for a in &mut ff {
                     *a *= g.residual
                 }
             }
             add(&mut x, &ff)?;
+            if let Some(skip) = &talkie_skip {
+                let gain =
+                    g.w.expect(&format!("{p}.layer_output_scale.weight"), &[1])?[0];
+                for (v, e) in x.iter_mut().zip(skip) {
+                    *v += gain * e;
+                }
+            }
             if l.normalize_after {
                 x = g.norm("output_norm", x)?;
             }
@@ -2705,6 +2773,13 @@ impl Session<'_> {
         if g.final_cap > 0. {
             for y in &mut out {
                 *y = cap(*y, g.final_cap)
+            }
+        }
+        // mirrors: src/models/chameleon.cpp, suppress image IDs for text output
+        if g.arch == Arch::CHAMELEON {
+            let end = out.len().min(8196);
+            if end > 4 {
+                out[4..end].fill(f32::MIN);
             }
         }
         if !out.iter().all(|v| v.is_finite()) {

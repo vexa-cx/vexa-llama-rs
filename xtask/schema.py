@@ -136,6 +136,7 @@ for variant in arch:
         'BERT',
         'BITNET',
         'BLOOM',
+        'CHAMELEON',
         'CHATGLM',
         'CLOVER_MOE',
         'CODESHELL',
@@ -248,6 +249,7 @@ for variant in arch:
         'STARCODER',
         'STARCODER2',
         'STEP35',
+        'TALKIE',
         'VLLM_DECISION2',
         'XVERSE'
     } else (

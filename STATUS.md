@@ -44,7 +44,7 @@ updated: 2026-12-31
 - Model::session supports token append, transactional prompt append and truncation. Full retained history is expensive. No bounded cache eviction or device backend yet.
 - incremental_reference checks all 2,048 tiny Llama logits in both attention modes against the independent reference within 1e-4. adapter_matches_merged_projection checks an inline rank-one output adapter. Other architectures still need independent parity vectors and production GGUF validation.
 - Gemma, Gemma 2 and Gemma 3 use embedding scaling and gated GELU. gemma_local_mask tests one-layer locality for Gemma 2 and 3. grouped_query_forward checks bounded final logits on both.
-- 62 dispatch entries still return graph not ported. Milestone 60 remains open. See README for supported subsets.
+- 60 dispatch entries still return graph not ported. Milestone 60 remains open. See README for supported subsets.
 
 - Gemma 4 covers per-layer inputs, shared KV and separate expert projections. Phi-2 and GPT-2 use LayerNorm and GELU. Phi-3 uses combined SwiGLU. DeepSeek-V2 and V3.2 use compressed latent attention. The V3.2 fixture selects two history entries with sparse indexing. These paths cover unscaled text models with separate projection tensors.
 - Added Qwen2-MoE, Grok and DBRX, plus Mamba and Mamba 2 selective scans and Jamba mixed attention and state-space layers. The synthetic Jamba test uses dense FFNs.
@@ -53,10 +53,10 @@ updated: 2026-12-31
 
 - RWKV-6 and RWKV-7 use two previous-token shifts per layer and separate recurrent update equations. Four-layer F32 tests cover both.
 - Eight non-causal encoders pass encoder_layouts with generated F32 inputs, bidirectional attention, sequence isolation and a direct classifier head. Context::process selects encode or decode from the loaded architecture. Pooling::Rank selects the first position and applies the encoder classifier.
-- 126 of 188 architecture names have tested CPU paths. This count includes limited configuration subsets. No milestone credit beyond 50 until the entire graph and cache gate passes.
+- 128 of 188 architecture names have tested CPU paths. This count includes limited configuration subsets. No milestone credit beyond 50 until the entire graph and cache gate passes.
 - Deci, Falcon, GPT-NeoX and MPT now run on four-layer fixtures. Falcon uses the original normalized residual as the FFN input. GPT-NeoX supports parallel and sequential residual paths. MPT applies per-head ALiBi slopes.
 - state_files_and_wrong_model exercises full-context and per-sequence files, continuation after restore, type rejection and model fingerprint mismatch.
-- The inventory audit compares 2,342 source paths and matches all 126 CPU builders with 112 decoders, ten encoders, one scoring head and three diffusion models. Run python3 xtask/audit.py ../llama.cpp-1.2.0 to reproduce it.
+- The inventory audit compares 2,342 source paths and matches all 128 CPU builders with 114 decoders, ten encoders, one scoring head and three diffusion models. Run python3 xtask/audit.py ../llama.cpp-1.2.0 to reproduce it.
 - Rechecked the public loader for F32 and Q8_0 in both byte orders. The CPU loader converts 28 big-endian formats. The other nine return an error. Fixed the StarCoder 2 tensor name parser.
 - Added 23 decoder paths listed in README.md and Gemma Embedding. Qwen2-VL covers text only. Gemma Embedding checks that changing a later token changes an earlier embedding. No full-size checkpoint comparison was performed.
 - 101 tests passed in each of dev and release with two test threads. Formatting, strict all-target all-feature Clippy and all four context examples passed.
@@ -158,3 +158,7 @@ updated: 2026-12-31
 - MainCoder enforces full rotary width and normalizes query and key heads after rotation. Nanbeige repeats physical weights with independent logical KV slots and optional normalization between passes.
 - Synthetic tests compare two shared passes against explicitly duplicated layers, check cache truncation and replay, and reject invalid loop counts and missing normalization weights. Production checkpoint parity remains open.
 - 148 tests passed in both profiles. Strict Clippy, formatting and four offline release checks passed. The audit matched 2,342 source paths and 126 CPU paths.
+
+## Talkie and Chameleon
+- Talkie supports normalized input skip connections, per-head query gains and output scaling. Chameleon supports text-only inference with optional Q/K biases, Swin normalization and image-token suppression. Real checkpoint comparisons remain open.
+- Passed 150 tests per profile, strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 128 CPU paths and 60 pending graphs.
