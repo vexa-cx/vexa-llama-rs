@@ -36,7 +36,7 @@ The [tiny model](tests/fixtures/tiny.gguf) has synthetic weights. Its repeatable
 | :--- | :--- | :--- |
 | [GGUF](crates/gguf) | **v2 and v3** | Read and write metadata, validate tensor layouts and access tensor bytes. |
 | [Tokenization](crates/llama/src/tokenizer) | **Selected vocabularies** | Encode and decode BPE, SentencePiece, WordPiece, UGM, RWKV and PLaMo 2/3 text. |
-| [Generation](crates/llama/tests/layouts.rs) | **116 decoder layouts** | Compute logits, decode incrementally, reuse cached tokens and replay a branch. |
+| [Generation](crates/llama/tests/layouts.rs) | **118 decoder layouts** | Compute logits, decode incrementally, reuse cached tokens and replay a branch. |
 | [Embeddings](crates/llama/tests/encoders.rs) | **10 encoder layouts** | Encode complete sequences, pool vectors and compare cosine similarity. |
 | [Diffusion](crates/llama/src/runtime/diffusion.rs) | **3 layouts** | Score all positions or generate a fixed-length continuation with greedy denoising. |
 | [Option scoring](crates/llama/src/runtime/decision.rs) | **Decision2** | Score multiple answers to one question in a single sequence. |
@@ -46,7 +46,7 @@ The [tiny model](tests/fixtures/tiny.gguf) has synthetic weights. Its repeatable
 | Image and audio input | **Unavailable** | Multimodal model names below cover selected text paths only. |
 
 > [!NOTE]
-> Vexa is an in-progress Rust port of llama.cpp 1.2.0. Small test models exercise **130 of 188** recognized architecture names. A passing layout test covers a specific configuration. Check your model’s tokenizer, tensor shapes and quantization before relying on its output.
+> Vexa is an in-progress Rust port of llama.cpp 1.2.0. Small test models exercise **132 of 188** recognized architecture names. A passing layout test covers a specific configuration. Check your model’s tokenizer, tensor shapes and quantization before relying on its output.
 
 ## Examples
 
@@ -113,12 +113,12 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 
 <!-- layouts -->
 <details>
-<summary><strong>CPU decoders</strong> · 116</summary>
+<summary><strong>CPU decoders</strong> · 118</summary>
 
 | Initial | GGUF architecture names |
 | :---: | :--- |
 | **A** | `afmoe` · `apertus` · `arcee` · `arctic` · `arwkv7` |
-| **B** | `baichuan` · `bailingmoe` · `bailingmoe2` · `bailingmoe3` · `bitnet` · `bloom` |
+| **B** | `baichuan` · `bailingmoe` · `bailingmoe2` · `bailingmoe3` · `bienenelfe1` · `bitnet` · `bloom` |
 | **C** | `chameleon` · `chatglm` · `clover_moe` · `codeshell` · `cohere2` · `cohere2moe` · `command-r` |
 | **D** | `dbrx` · `deci` · `deepseek` · `deepseek2` · `deepseek2-ocr` · `deepseek32` · `dots1` |
 | **E** | `ernie4_5` · `ernie4_5-moe` · `exaone` · `exaone-moe` · `exaone4` |
@@ -127,7 +127,7 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 | **H** | `hunyuan-dense` · `hunyuan-moe` |
 | **I** | `internlm2` |
 | **J** | `jais` · `jais2` · `jamba` |
-| **K** | `kimi-linear` |
+| **K** | `kimi-linear` · `kolibri1` |
 | **L** | `laguna` · `lfm2` · `lfm2moe` · `lfm3` · `llama` · `llama4` |
 | **M** | `maincoder` · `mamba` · `mamba2` · `maple` · `mellum` · `mimo2` · `minicpm` · `minicpm3` · `minicpm5_moe` · `minimax-m2` · `minimax-m3` · `mistral3` · `mpt` |
 | **N** | `nanbeige` · `nemotron` · `nemotron_h` · `nemotron_h_moe` |
@@ -176,18 +176,18 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 </details>
 
 <details>
-<summary><strong>Recognized names without an execution graph</strong> · 58</summary>
+<summary><strong>Recognized names without an execution graph</strong> · 56</summary>
 
 | Initial | GGUF architecture names |
 | :---: | :--- |
-| **B** | `beam` · `bienenelfe1` |
+| **B** | `beam` |
 | **C** | `clef` · `clef-omni` · `clef2` · `clip` · `cogvlm` · `cohere_asr_v2` |
 | **D** | `deepseek4` · `deepseek41` · `dflash` · `domynedge` · `dots3note` |
 | **E** | `eagle3` · `ergo` |
 | **G** | `gemma-embedding2` · `gemma3n` · `gemma4-assistant` · `glm5-next` · `gptj` · `grovemoe` |
 | **H** | `hrm_text` · `hunyuan_vl` · `hy_v3` · `hy_v4` · `hy_v4_flash` |
 | **I** | `inkling2` · `inkling2_loop` |
-| **K** | `k2-horizon` · `kimi-k3` · `kimi-k31` · `kokoro` · `kolibri1` |
+| **K** | `k2-horizon` · `kimi-k3` · `kimi-k31` · `kokoro` |
 | **L** | `limite` |
 | **M** | `maion-coder` · `metis16` · `minimax-01` · `mistral-large4` · `mistral4` · `moshi` · `muse-glimmer` · `muse-spark` |
 | **P** | `plamo2` · `plamo3` · `pockettts` |

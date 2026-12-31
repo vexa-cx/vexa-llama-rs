@@ -2035,7 +2035,7 @@
 | `src/models/bailingmoe3.cpp` | `llama` | partial — grouped_query_forward, kda_hybrid_controls |
 | `src/models/beam.cpp` | `llama` | todo |
 | `src/models/bert.cpp` | `llama` | partial — encoder_layouts (bidirectional forward and rank) |
-| `src/models/bienenelfe1.cpp` | `llama` | todo |
+| `src/models/bienenelfe1.cpp` | `llama` | partial — grouped_query_forward, bienenelfe_routing |
 | `src/models/bitnet.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/bloom.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/chameleon.cpp` | `llama` | partial — chameleon_text_head, grouped_query_forward |

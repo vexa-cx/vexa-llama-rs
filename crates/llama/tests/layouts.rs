@@ -118,6 +118,8 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             | STEP35
             | MIMO2
             | MAPLE
+            | BIENENELFE1
+            | KOLIBRI1
             | MELLUM
             | LAGUNA
             | FLINT
@@ -758,6 +760,8 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 | VLLM_DECISION2
                 | MELLUM
                 | MAPLE
+                | BIENENELFE1
+                | KOLIBRI1
                 | QWEN3MOE
                 | LLADA_MOE
                 | QWEN3TTS
@@ -912,10 +916,19 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 | MELLUM
                 | LLADA_MOE
                 | MAPLE
+                | BIENENELFE1
+                | KOLIBRI1
                 | QWEN3MOE
                 | QWEN3VLMOE
         ) || arch == LLAMA4 && i % 2 == 1
         {
+            if matches!(arch, BIENENELFE1 | KOLIBRI1) {
+                add("post_attention_norm", &[16]);
+                add("post_ffw_norm", &[16]);
+                add("ffn_gate_shexp", &[16, 32]);
+                add("ffn_up_shexp", &[16, 32]);
+                add("ffn_down_shexp", &[32, 16]);
+            }
             if arch == LLAMA4 {
                 add("ffn_gate_shexp", &[16, 20]);
                 add("ffn_up_shexp", &[16, 20]);
@@ -925,7 +938,9 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             add("ffn_gate_exps", &[16, 20, 4]);
             add("ffn_up_exps", &[16, 20, 4]);
             add("ffn_down_exps", &[20, 16, 4]);
-            if arch == MINIMAX_M2 {
+            if matches!(arch, BIENENELFE1 | KOLIBRI1) {
+                weights.push((format!("blk.{i}.exp_probs_b.bias"), vec![4]));
+            } else if arch == MINIMAX_M2 {
                 add("attn_q_norm", &[16]);
                 add("attn_k_norm", &[8]);
                 weights.push((format!("blk.{i}.exp_probs_b.bias"), vec![4]));
@@ -1125,6 +1140,8 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        BIENENELFE1,
+        KOLIBRI1,
         MAPLE,
         PLM,
         CHAMELEON,
@@ -1267,6 +1284,9 @@ fn grouped_query_forward() -> Result<()> {
         } else {
             vec![]
         };
+        if matches!(arch, BIENENELFE1 | KOLIBRI1) {
+            extra = bienenelfe_fields(1, 2, true);
+        }
         if arch == MAPLE {
             extra = maple_fields(vec![1, 0, 1, 0], 0.5);
         }
@@ -3237,5 +3257,44 @@ fn maple_local_attention() -> Result<()> {
     assert!(run(vec![1; 3], 0.).is_err());
     assert!(run(vec![2; 4], 0.).is_err());
     assert!(run(vec![1; 4], f32::NAN).is_err());
+    Ok(())
+}
+
+fn bienenelfe_fields(shared: u32, gating: u32, norm: bool) -> Vec<(&'static str, Value<'static>)> {
+    let mut fields = maple_fields(vec![1, 0, 1, 0], 0.);
+    fields.retain(|(k, _)| *k != "swiglu_clamp_exp");
+    fields.extend([
+        ("expert_shared_count", Value::U32(shared)),
+        ("expert_shared_feed_forward_length", Value::U32(32)),
+        ("expert_gating_func", Value::U32(gating)),
+        ("expert_weights_norm", Value::Bool(norm)),
+    ]);
+    fields
+}
+
+#[test]
+fn bienenelfe_routing() -> Result<()> {
+    let run = |arch, shared, gating, norm, bias: [f32; 4]| {
+        let mut bytes = vec![];
+        fixture(arch, 4, bienenelfe_fields(shared, gating, norm), "-")?.save(&mut bytes)?;
+        let mut file = gguf::Model::parse(&bytes)?;
+        let values: Vec<_> = bias.into_iter().flat_map(f32::to_le_bytes).collect();
+        file.tensors
+            .iter_mut()
+            .find(|t| t.name == "blk.1.exp_probs_b.bias")
+            .unwrap()
+            .data = &values;
+        Model::load_from_reader(file.encode()?.as_slice(), Default::default())?
+            .logits(&[2, 3, 7, 9], false)
+    };
+    let bias = [100., 80., 0., 0.];
+    let a = run(BIENENELFE1, 1, 2, true, bias)?;
+    assert_eq!(a, run(KOLIBRI1, 1, 2, true, bias)?);
+    assert_eq!(a, run(BIENENELFE1, 1, 2, true, [200., 90., 0., 0.])?);
+    assert_ne!(a, run(BIENENELFE1, 1, 2, true, [0., 0., 100., 80.])?);
+    assert_ne!(a, run(KOLIBRI1, 1, 1, true, bias)?);
+    assert_ne!(a, run(KOLIBRI1, 1, 2, false, bias)?);
+    assert!(run(KOLIBRI1, 2, 2, true, bias).is_err());
+    assert!(run(BIENENELFE1, 1, 3, true, bias).is_err());
     Ok(())
 }

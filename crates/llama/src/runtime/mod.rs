@@ -19,6 +19,11 @@ use std::io::{Error, ErrorKind, Result};
 pub use weights::{LoraFactor, lora_target};
 use weights::{Weights, dot};
 
+// mirrors: src/llama-model.cpp maps both names to the same graph.
+fn bienenelfe(arch: Arch) -> bool {
+    matches!(arch, Arch::BIENENELFE1 | Arch::KOLIBRI1)
+}
+
 fn bad(key: &str) -> Error {
     Error::new(
         ErrorKind::InvalidData,
@@ -282,18 +287,28 @@ impl CpuGraph {
         }
         // mirrors: src/models/cohere2moe.cpp and src/models/minicpm5-moe.cpp
         // mirrors: src/models/flint.cpp, independent sliding attention and rotary masks
+        // mirrors: src/models/bienenelfe1.cpp::load_arch_hparams
+        let is_bienenelfe = bienenelfe(arch);
+        if is_bienenelfe
+            && (int("expert_shared_count", 0, 0)? != 1
+                || int("expert_shared_feed_forward_length", 0, 0)? == 0
+                || !matches!(int("expert_gating_func", 0, 0)?, 1 | 2)
+                || int("expert_weights_norm", 0, 2)? > 1)
+        {
+            return Err(bad("Bienenelfe expert settings"));
+        }
         // mirrors: src/models/maple.cpp::load_arch_hparams
-        if arch == Arch::MAPLE {
+        if is_bienenelfe || arch == Arch::MAPLE {
             let mask = "attention.sliding_window_pattern";
             if !matches!(meta(mask),Some(Value::Array(_,v)) if v.len()==count)
                 || int("attention.sliding_window", 0, 0)? == 0
                 || rot != width
             {
-                return Err(bad("Maple attention layout"));
+                return Err(bad("local attention attention layout"));
             }
             for i in 0..count {
                 if int(mask, i, 2)? > 1 || int("expert_feed_forward_length", i, 0)? == 0 {
-                    return Err(bad("Maple layer metadata"));
+                    return Err(bad("local attention layer metadata"));
                 }
             }
         }
@@ -420,6 +435,8 @@ impl CpuGraph {
                     | Arch::MELLUM
                     | Arch::LAGUNA
                     | Arch::MAPLE
+                    | Arch::BIENENELFE1
+                    | Arch::KOLIBRI1
                     | Arch::QWEN3MOE
                     | Arch::LLADA_MOE
                     | Arch::QWEN3VLMOE
@@ -740,7 +757,8 @@ impl CpuGraph {
         }
         // mirrors: src/models/bailingmoe.cpp and src/models/bailingmoe2.cpp
         // mirrors: src/models/dots1.cpp and src/models/exaone-moe.cpp
-        let configurable = matches!(arch, Arch::FLINT | Arch::LAGUNA | Arch::STEP35)
+        let configurable = is_bienenelfe
+            || matches!(arch, Arch::FLINT | Arch::LAGUNA | Arch::STEP35)
             || glm
             || ocr
             || matches!(
@@ -1226,7 +1244,8 @@ impl CpuGraph {
                 if matches!(
                     arch,
                     Arch::LAGUNA | Arch::AFMOE | Arch::MINICPM5_MOE | Arch::MINIMAX_M3
-                ) || glm
+                ) || is_bienenelfe
+                    || glm
                     || hybrid_mla
                     || matches!(arch, Arch::LFM2MOE | Arch::MINIMAX_M2)
                 {
@@ -1234,15 +1253,16 @@ impl CpuGraph {
                 }
                 if arch == Arch::DEEPSEEK || router_shared {
                     // Hunyuan and EXAONE store the combined width. BailingMoE2 stores it per expert.
-                    let combined = matches!(
-                        arch,
-                        Arch::COHERE2MOE
-                            | Arch::LAGUNA
-                            | Arch::FLINT
-                            | Arch::STEP35
-                            | Arch::HUNYUAN_MOE
-                            | Arch::EXAONE_MOE
-                    );
+                    let combined = is_bienenelfe
+                        || matches!(
+                            arch,
+                            Arch::COHERE2MOE
+                                | Arch::LAGUNA
+                                | Arch::FLINT
+                                | Arch::STEP35
+                                | Arch::HUNYUAN_MOE
+                                | Arch::EXAONE_MOE
+                        );
                     let width = if combined || arch == Arch::BAILINGMOE2 {
                         int("expert_shared_feed_forward_length", 0, 0)?
                     } else {
@@ -1373,18 +1393,26 @@ impl CpuGraph {
                 (window, base)
             };
             // mirrors: src/models/lfm2.cpp and lfm3.cpp
-            let (window, base) =
-                if matches!(arch, Arch::LFM3 | Arch::MAPLE) && int(pattern, i, 0)? != 0 {
-                    let n = int("attention.sliding_window", 0, 0)?;
-                    if n == 0 {
-                        return Err(bad("LFM3 window"));
-                    }
-                    (n, float("rope.freq_base_swa", base)?)
-                } else if arch == Arch::LFM2 && taps == 0 {
-                    (int("attention.sliding_window", 0, 0)?, base)
-                } else {
-                    (window, base)
-                };
+            let (window, base) = if (is_bienenelfe || matches!(arch, Arch::LFM3 | Arch::MAPLE))
+                && int(pattern, i, 0)? != 0
+            {
+                let n = int("attention.sliding_window", 0, 0)?;
+                if n == 0 {
+                    return Err(bad("LFM3 window"));
+                }
+                (
+                    n,
+                    if is_bienenelfe {
+                        base
+                    } else {
+                        float("rope.freq_base_swa", base)?
+                    },
+                )
+            } else if arch == Arch::LFM2 && taps == 0 {
+                (int("attention.sliding_window", 0, 0)?, base)
+            } else {
+                (window, base)
+            };
             // mirrors: src/models/granite-swa.cpp
             let window = if small_local {
                 4096
@@ -1434,7 +1462,7 @@ impl CpuGraph {
                 }
             }
             let rope = rope
-                && (arch != Arch::MAPLE || int(pattern, i, 0)? != 0)
+                && (!is_bienenelfe && arch != Arch::MAPLE || int(pattern, i, 0)? != 0)
                 && (arch != Arch::COHERE2MOE
                     || cohere_local
                     || i < int("leading_dense_block_count", 0, 0)?)
@@ -1603,7 +1631,7 @@ impl CpuGraph {
             logit_scale,
             mla,
             gemma,
-            post,
+            post: post || is_bienenelfe,
             attn_cap,
             final_cap,
             scale,
@@ -1616,7 +1644,9 @@ impl CpuGraph {
             router_normalize: (!configurable
                 && !matches!(arch, Arch::MELLUM | Arch::NEMOTRON_H_MOE))
                 || int("expert_weights_norm", 0, usize::from(arch == Arch::MELLUM))? != 0,
-            expert_scale: if matches!(arch, Arch::DEEPSEEK | Arch::NEMOTRON_H_MOE) || configurable {
+            expert_scale: if matches!(arch, Arch::DEEPSEEK | Arch::NEMOTRON_H_MOE)
+                || configurable && !is_bienenelfe
+            {
                 float("expert_weights_scale", 1.)?
             } else {
                 1.
@@ -1810,6 +1840,8 @@ impl CpuGraph {
                     | Arch::LAGUNA
                     | Arch::FLINT
                     | Arch::MAPLE
+                    | Arch::BIENENELFE1
+                    | Arch::KOLIBRI1
                     | Arch::QWEN3MOE
                     | Arch::LLADA_MOE
                     | Arch::QWEN3VLMOE
@@ -2020,7 +2052,12 @@ impl CpuGraph {
         if l.rope
             || matches!(
                 self.arch,
-                Arch::EXAONE_MOE | Arch::MAPLE | Arch::FLINT | Arch::AFMOE
+                Arch::EXAONE_MOE
+                    | Arch::MAPLE
+                    | Arch::BIENENELFE1
+                    | Arch::KOLIBRI1
+                    | Arch::FLINT
+                    | Arch::AFMOE
             )
         {
             self.rotate(&mut q, &format!("{p}.attn_q_norm.weight"), pos, l)?;
@@ -2384,7 +2421,10 @@ impl CpuGraph {
             .w
             .optional(&format!("{p}.exp_probs_b.bias"), scores.len())?;
         let rank = |i: usize| {
-            if selected_softmax || self.arch == Arch::LLAMA4 {
+            // Selection uses biased logits. Mixture weights use the original scores.
+            if bienenelfe(self.arch) {
+                scores[i] + bias.map_or(0., |b| b[i])
+            } else if selected_softmax || self.arch == Arch::LLAMA4 {
                 scores[i]
             } else {
                 probs[i] + bias.map_or(0., |b| b[i])
