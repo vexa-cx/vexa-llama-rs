@@ -137,6 +137,7 @@ for variant in arch:
         'BITNET',
         'BLOOM',
         'CHATGLM',
+        'CLOVER_MOE',
         'CODESHELL',
         'COHERE2',
         'COHERE2MOE',

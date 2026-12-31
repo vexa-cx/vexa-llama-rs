@@ -81,7 +81,14 @@ impl Delta {
             mix[i] = t / (1. + (-t).exp());
         }
         for h in mix[..2 * key].chunks_exact_mut(n) {
-            let r = (dot(h, h) + g.eps).sqrt().recip();
+            let r = (dot(h, h)
+                + if g.arch == crate::Arch::CLOVER_MOE {
+                    1e-6
+                } else {
+                    g.eps
+                })
+            .sqrt()
+            .recip();
             for b in h {
                 *b *= r
             }

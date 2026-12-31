@@ -386,6 +386,7 @@ impl CpuGraph {
                     | Arch::LAGUNA
                     | Arch::QWEN3MOE
                     | Arch::QWEN3VLMOE
+                    | Arch::CLOVER_MOE
                     | Arch::QWEN35MOE
                     | Arch::QWEN3NEXT
                     | Arch::LLAMA4
@@ -758,6 +759,36 @@ impl CpuGraph {
         // mirrors: src/models/mellum.cpp
         if arch == Arch::MELLUM && (rot != width || int("nextn_predict_layers", 0, 0)? != 0) {
             return Err(bad("Mellum rotary dimensions or NextN"));
+        }
+        // mirrors: src/models/clover-moe.cpp, hybrid schedule and gated delta dimensions
+        if arch == Arch::CLOVER_MOE {
+            let heads = int("ssm.time_step_rank", 0, 0)?;
+            let groups = int("ssm.group_count", 0, 0)?;
+            let state = int("ssm.state_size", 0, 0)?;
+            if heads == 0
+                || groups == 0
+                || heads % groups != 0
+                || state == 0
+                || state.checked_mul(heads) != Some(int("ssm.inner_size", 0, 0)?)
+                || int("ssm.conv_kernel", 0, 0)? == 0
+            {
+                return Err(bad("Clover delta dimensions"));
+            }
+            let mask = "attention.recurrent_layers";
+            let interval = int("full_attention_interval", 0, 0)?;
+            if meta(mask).is_none() && interval == 0
+                || matches!(meta(mask),Some(Value::Array(_,v)) if v.len()!=count)
+            {
+                return Err(bad("Clover schedule"));
+            }
+            let mut recurrent = 0;
+            for i in 0..count {
+                recurrent +=
+                    usize::from(int(mask, i, usize::from((i + 1) % interval.max(1) != 0))? != 0);
+            }
+            if recurrent == 0 || recurrent == count {
+                return Err(bad("Clover requires hybrid attention"));
+            }
         }
         let mut layers = vec![];
         for i in 0..count {
@@ -1168,7 +1199,7 @@ impl CpuGraph {
                 }
                 for (key, a, b) in [("gate", d, n), ("up", d, n), ("down", n, d)] {
                     if key != "down"
-                        && arch == Arch::COHERE2MOE
+                        && matches!(arch, Arch::COHERE2MOE | Arch::CLOVER_MOE)
                         && w.has(&format!("{prefix}.ffn_gate_up_exps.weight"))
                     {
                         w.expect(
@@ -1217,8 +1248,31 @@ impl CpuGraph {
                     w.expect(&format!("{prefix}.ffn_down_shexp.weight"), &[shared, d])?;
                 }
             }
-            let delta = if matches!(arch, Arch::QWEN35 | Arch::QWEN35MOE | Arch::QWEN3NEXT) {
-                let interval = int("full_attention_interval", 0, 4)?;
+            if arch == Arch::CLOVER_MOE {
+                let shared = int("expert_shared_count", 0, 0)? > 0;
+                if shared {
+                    let n = int("expert_shared_feed_forward_length", 0, 0)?;
+                    if n == 0 {
+                        return Err(bad("Clover shared width"));
+                    }
+                    w.expect(&format!("{prefix}.ffn_gate_inp_shexp.weight"), &[d])?;
+                    for (key, a, b) in [("gate", d, n), ("up", d, n), ("down", n, d)] {
+                        w.expect(&format!("{prefix}.ffn_{key}_shexp.weight"), &[a, b])?;
+                    }
+                } else if w.has(&format!("{prefix}.ffn_up_shexp.weight")) {
+                    return Err(bad("unexpected Clover shared expert"));
+                }
+            }
+            let delta = if matches!(
+                arch,
+                Arch::QWEN35 | Arch::CLOVER_MOE | Arch::QWEN35MOE | Arch::QWEN3NEXT
+            ) {
+                let interval =
+                    if arch == Arch::CLOVER_MOE && meta("attention.recurrent_layers").is_some() {
+                        1
+                    } else {
+                        int("full_attention_interval", 0, 4)?
+                    };
                 if interval == 0 {
                     return Err(bad("full_attention_interval"));
                 }
@@ -1677,6 +1731,7 @@ impl CpuGraph {
                     | Arch::FLINT
                     | Arch::QWEN3MOE
                     | Arch::QWEN3VLMOE
+                    | Arch::CLOVER_MOE
                     | Arch::QWEN35MOE
                     | Arch::QWEN3NEXT
                     | Arch::QWEN35
@@ -1769,7 +1824,10 @@ impl CpuGraph {
         let nq = l.heads * l.width;
         let nk = l.kv * l.width;
         let nv = l.kv * l.value_width;
-        let gated = matches!(self.arch, Arch::QWEN35 | Arch::QWEN35MOE | Arch::QWEN3NEXT);
+        let gated = matches!(
+            self.arch,
+            Arch::QWEN35 | Arch::CLOVER_MOE | Arch::QWEN35MOE | Arch::QWEN3NEXT
+        );
         let qdim = nq
             .checked_mul(if gated { 2 } else { 1 })
             .ok_or_else(|| bad(p))?;
@@ -2042,7 +2100,7 @@ impl CpuGraph {
                 }
                 Ok(y)
             };
-            let fused = self.arch == Arch::COHERE2MOE
+            let fused = matches!(self.arch, Arch::COHERE2MOE | Arch::CLOVER_MOE)
                 && id.is_some()
                 && self.w.has(&format!("{p}.ffn_gate_up_exps.weight"));
             let mut up = linear(if fused { "gate_up" } else { "up" }, x)?;
@@ -2278,7 +2336,9 @@ impl CpuGraph {
         } else if matches!(
             self.arch,
             Arch::QWEN3NEXT | Arch::QWEN35MOE | Arch::QWEN2MOE
-        ) {
+        ) || self.arch == Arch::CLOVER_MOE
+            && self.w.has(&format!("{p}.ffn_up_shexp.weight"))
+        {
             // mirrors: src/models/qwen35moe.cpp and src/models/qwen2moe.cpp
             // mirrors: src/models/qwen3next.cpp::build_layer_ffn
             let gate = self
@@ -2501,6 +2561,7 @@ impl Session<'_> {
             } else if matches!(
                 g.arch,
                 Arch::QWEN35
+                    | Arch::CLOVER_MOE
                     | Arch::QWEN35MOE
                     | Arch::QWEN3NEXT
                     | Arch::SEED_OSS

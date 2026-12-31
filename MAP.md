@@ -2044,7 +2044,7 @@
 | `src/models/clef.cpp` | `llama` | todo |
 | `src/models/clef2.cpp` | `llama` | todo |
 | `src/models/clip.cpp` | `llama` | todo |
-| `src/models/clover-moe.cpp` | `llama` | todo |
+| `src/models/clover-moe.cpp` | `llama` | partial — grouped_query_forward, clover_schedule |
 | `src/models/codeshell.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/cogvlm.cpp` | `llama` | todo |
 | `src/models/cohere-asr-v2.cpp` | `llama` | todo |

@@ -36,7 +36,7 @@ pub(crate) fn builder(arch: Arch) -> Result<Builder, Error> {
         Arch::QWEN3 => Ok(CpuGraph::build),
         Arch::FLINT => Ok(CpuGraph::build),
         Arch::QWEN3MOE => Ok(CpuGraph::build),
-        Arch::CLOVER_MOE => Err(Error::Arch("graph not ported: CLOVER_MOE".into())),
+        Arch::CLOVER_MOE => Ok(CpuGraph::build),
         Arch::QWEN3NEXT => Ok(CpuGraph::build),
         Arch::QWEN3VL => Ok(CpuGraph::build),
         Arch::QWEN3VLMOE => Ok(CpuGraph::build),

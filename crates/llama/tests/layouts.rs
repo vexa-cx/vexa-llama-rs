@@ -603,10 +603,10 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             }
             continue;
         }
-        if matches!(arch, QWEN35 | QWEN35MOE | QWEN3NEXT) {
+        if matches!(arch, QWEN35 | CLOVER_MOE | QWEN35MOE | QWEN3NEXT) {
             add("attn_norm", &[16]);
             add("post_attention_norm", &[16]);
-            if matches!(arch, QWEN3NEXT | QWEN35MOE) {
+            if matches!(arch, QWEN3NEXT | CLOVER_MOE | QWEN35MOE) {
                 add("ffn_gate_inp", &[16, 4]);
                 add("ffn_gate_inp_shexp", &[16]);
                 for name in ["ffn_gate_exps", "ffn_up_exps"] {
@@ -1084,6 +1084,7 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        CLOVER_MOE,
         FLINT,
         COHERE2MOE,
         MINICPM5_MOE,
@@ -1192,7 +1193,7 @@ fn grouped_query_forward() -> Result<()> {
         GPTNEOX,
         MPT,
     ] {
-        let extra = if matches!(arch, QWEN35 | QWEN35MOE | QWEN3NEXT) {
+        let extra = if matches!(arch, QWEN35 | CLOVER_MOE | QWEN35MOE | QWEN3NEXT) {
             vec![
                 ("ssm.conv_kernel", Value::U32(3)),
                 ("ssm.inner_size", Value::U32(16)),
@@ -1221,7 +1222,15 @@ fn grouped_query_forward() -> Result<()> {
         if matches!(arch, LFM2 | LFM2MOE | LFM3) {
             extra.extend(liquid_fields(arch));
         }
-        if matches!(arch, QWEN3NEXT | QWEN35MOE) {
+        if arch == CLOVER_MOE {
+            extra.retain(|(k, _)| *k != "rope.dimension_sections");
+            extra.extend([
+                ("full_attention_interval", Value::U32(4)),
+                ("expert_shared_count", Value::U32(1)),
+                ("expert_shared_feed_forward_length", Value::U32(40)),
+            ]);
+        }
+        if matches!(arch, QWEN3NEXT | CLOVER_MOE | QWEN35MOE) {
             extra.extend([
                 ("expert_count", Value::U32(4)),
                 ("expert_used_count", Value::U32(2)),
@@ -2761,5 +2770,47 @@ fn decision_closed_form() -> Result<()> {
     for score in scores {
         assert!((score - expected).abs() < 1e-5);
     }
+    Ok(())
+}
+
+#[test]
+fn clover_schedule() -> Result<()> {
+    let run = |interval, mask: Option<Vec<bool>>, inner, shared: bool| {
+        let mut fields = vec![
+            ("ssm.conv_kernel", Value::U32(3)),
+            ("ssm.inner_size", Value::U32(inner)),
+            ("ssm.state_size", Value::U32(4)),
+            ("ssm.group_count", Value::U32(2)),
+            ("ssm.time_step_rank", Value::U32(4)),
+            ("expert_count", Value::U32(4)),
+            ("expert_used_count", Value::U32(2)),
+            ("expert_feed_forward_length", Value::U32(20)),
+            ("expert_shared_count", Value::U32(u32::from(shared))),
+            ("expert_shared_feed_forward_length", Value::U32(40)),
+            ("full_attention_interval", Value::U32(interval)),
+        ];
+        if let Some(bits) = mask {
+            fields.push((
+                "attention.recurrent_layers",
+                Value::Array(7, bits.into_iter().map(Value::Bool).collect()),
+            ));
+        }
+        let mut bytes = vec![];
+        fixture(CLOVER_MOE, 4, fields, "-")?.save(&mut bytes)?;
+        let mut file = gguf::Model::parse(&bytes)?;
+        if !shared {
+            file.tensors.retain(|t| !t.name.ends_with("_shexp.weight"));
+        }
+        Model::load_from_reader(file.encode()?.as_slice(), Default::default())?
+            .logits(&[2, 3, 7], false)
+    };
+    let base = run(4, None, 16, true)?;
+    assert_eq!(base, run(0, Some(vec![true, true, true, false]), 16, true)?);
+    assert_ne!(base, run(4, None, 16, false)?);
+    for interval in [0, 1, 5] {
+        assert!(run(interval, None, 16, true).is_err());
+    }
+    assert!(run(4, None, 15, true).is_err());
+    assert!(run(4, Some(vec![true, false]), 16, true).is_err());
     Ok(())
 }
