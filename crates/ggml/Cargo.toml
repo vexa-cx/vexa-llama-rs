@@ -1,0 +1,9 @@
+[package]
+name = "vexa-ggml"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = ["crates-io"]
+description = "Tensor types and computation graphs for Vexa inference"
+include = ["src/**", "Cargo.toml", "LICENSE"]
