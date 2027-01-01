@@ -15,9 +15,13 @@ mod switch;
 mod weights;
 use crate::Arch;
 use gguf::Value;
+use std::collections::VecDeque;
 use std::io::{Error, ErrorKind, Result};
 pub use weights::{LoraFactor, lora_target};
 use weights::{Weights, dot};
+
+// mirrors: src/models/llama4.cpp::load_arch_hparams
+const LLAMA4_CHUNK: usize = 8192;
 
 // mirrors: src/llama-model.cpp maps both names to the same graph.
 fn bienenelfe(arch: Arch) -> bool {
@@ -52,6 +56,7 @@ fn rms(x: &mut [f32], eps: f32, w: &[f32]) {
     }
 }
 struct Layer {
+    ring: bool,
     normalize_after: bool,
     yarn: Option<Yarn>,
     value_width: usize,
@@ -88,6 +93,9 @@ fn cap(x: f32, limit: f32) -> f32 {
     }
 }
 pub(crate) struct CpuGraph {
+    bounded: bool,
+    recurrent_limits: Vec<Option<usize>>,
+    text_rope_sections: Option<(usize, usize)>,
     residual: f32,
     temperature: f32,
     floor: usize,
@@ -131,7 +139,8 @@ pub struct Session<'a> {
     g: &'a CpuGraph,
     routes: Vec<(usize, u64)>,
     positions: Vec<usize>,
-    cache: Vec<Vec<Entry>>,
+    cache: Vec<VecDeque<Entry>>,
+    replay_inputs: Vec<crate::Input>,
     flash: bool,
 }
 
@@ -250,25 +259,35 @@ impl CpuGraph {
             int("rope.dimension_count", 0, width)?
         };
         // mirrors: src/models/dream.cpp, llada.cpp and llada-moe.cpp
-        if matches!(arch, Arch::DREAM | Arch::LLADA | Arch::LLADA_MOE)
-            && (rot != width || width.checked_mul(h) != Some(d))
+        if matches!(
+            arch,
+            Arch::DREAM | Arch::LLADA | Arch::LLADA_MOE | Arch::RND1
+        ) && (rot != width || width.checked_mul(h) != Some(d))
         {
             return Err(bad("diffusion head geometry"));
         }
         if rot == 0
             || rot % 2 != 0
             || rot > width
-            || !deep && arch != Arch::MIMO2 && int("attention.value_length", 0, d / h)? != width
+            || !deep
+                && !matches!(arch, Arch::MIMO2 | Arch::PLAMO3)
+                && int("attention.value_length", 0, d / h)? != width
         {
             return Err(bad("head width"));
         }
-        let mut base = float("rope.freq_base", 10000.)?;
+        // mirrors: src/models/cogvlm.cpp::get_rope_params uses plain RoPE.
+        let mut base = if arch == Arch::COGVLM {
+            10000.
+        } else {
+            float("rope.freq_base", 10000.)?
+        };
         // mirrors: src/models/hunyuan-dense.cpp inherits hunyuan-vl.cpp
         if matches!(
             arch,
             Arch::OPENAI_MOE
                 | Arch::SMALLTHINKER
                 | Arch::APERTUS
+                | Arch::HUNYUAN_VL
                 | Arch::HUNYUAN_DENSE
                 | Arch::CHAMELEON
                 | Arch::TALKIE
@@ -280,7 +299,29 @@ impl CpuGraph {
         {
             return Err(bad("full rotary head required"));
         }
-        if arch == Arch::HUNYUAN_DENSE && meta("rope.scaling.alpha").is_some() {
+        let hunyuan_dense = matches!(arch, Arch::HUNYUAN_DENSE | Arch::HUNYUAN_VL);
+        // mirrors: src/llama-batch.cpp expands text positions to [p, p, p, 0].
+        let mut text_rope_sections = None;
+        if arch == Arch::HUNYUAN_VL {
+            let key = "rope.dimension_sections";
+            if let Some(value) = meta(key) {
+                if matches!(value,Value::Array(_,v) if v.len()!=4) {
+                    return Err(bad(key));
+                }
+                let mut total = 0usize;
+                for i in 0..4 {
+                    total = total.checked_add(int(key, i, 0)?).ok_or_else(|| bad(key))?;
+                }
+                if total > width {
+                    return Err(bad(key));
+                }
+                let fourth = int(key, 3, 0)?;
+                if int(key, 0, 0)? > 0 && int(key, 1, 0)? > 0 && fourth > 0 {
+                    text_rope_sections = Some((total, total - fourth));
+                }
+            }
+        }
+        if hunyuan_dense && !matches!(meta("rope.scaling.alpha"), None | Some(Value::F32(0.))) {
             let alpha = float("rope.scaling.alpha", 1.)?;
             if width <= 2 {
                 return Err(bad("NTK head width"));
@@ -468,6 +509,15 @@ impl CpuGraph {
             int("expert_used_count", 0, 0)?
         };
         let experts = int("expert_count", 0, 0)?;
+        // mirrors: src/llama-model.cpp treats a single Hunyuan expert as dense.
+        let (experts, used) = if hunyuan_dense {
+            if experts > 1 {
+                return Err(bad("dense Hunyuan expert count"));
+            }
+            (0, 0)
+        } else {
+            (experts, used)
+        };
         if hybrid_mla && used == 0
             || used > experts
             || (used == 0) != (experts == 0)
@@ -494,6 +544,7 @@ impl CpuGraph {
                     | Arch::KOLIBRI1
                     | Arch::QWEN3MOE
                     | Arch::LLADA_MOE
+                    | Arch::RND1
                     | Arch::QWEN3VLMOE
                     | Arch::CLOVER_MOE
                     | Arch::QWEN35MOE
@@ -518,6 +569,7 @@ impl CpuGraph {
         }
         // mirrors: src/llama-model.cpp::get_yarn_attn_factor and src/llama-context.cpp
         let yarn = match meta("rope.scaling.type") {
+            _ if arch == Arch::COGVLM => None,
             None | Some(Value::Bytes(b"none")) => None,
             Some(Value::Bytes(b"yarn")) if matches!(arch, Arch::LAGUNA | Arch::MELLUM) => {
                 let orig = int("rope.scaling.original_context_length", 0, context)?;
@@ -608,7 +660,16 @@ impl CpuGraph {
             None
         };
         w.expect("token_embd.weight", &[d, vocab])?;
-        if w.has("output.weight") {
+        // mirrors: src/models/moshi.cpp permits input-only vocabulary entries.
+        if arch == Arch::MOSHI {
+            let shape = &w.get("output.weight")?.dims;
+            if !matches!(shape.as_slice(),[n,rows] if *n==d && (1..=vocab).contains(rows))
+                || rot != width
+                || experts != 0
+            {
+                return Err(bad("Moshi output or attention geometry"));
+            }
+        } else if w.has("output.weight") {
             w.expect("output.weight", &[d, vocab])?;
         }
         // mirrors: src/models/gemma.cpp, gemma2.cpp, gemma3.cpp
@@ -1021,7 +1082,57 @@ impl CpuGraph {
             {
                 return Err(bad("GQA"));
             }
+            if arch == Arch::MOSHI && heads.checked_mul(width) != Some(d) {
+                return Err(bad("Moshi query width"));
+            }
             let prefix = format!("blk.{i}");
+            // mirrors: src/models/plamo3.cpp. QKV and SwiGLU use packed projections.
+            if arch == Arch::PLAMO3 {
+                let size = int("attention.value_length", 0, d / h)?;
+                let ff = int("feed_forward_length", i, 0)?;
+                if ff == 0 || experts != 0 {
+                    return Err(bad("PLaMo 3 dense layout"));
+                }
+                let packed = width
+                    .checked_add(size)
+                    .and_then(|n| n.checked_mul(kv))
+                    .and_then(|n| n.checked_add(heads * width))
+                    .ok_or_else(|| bad("PLaMo 3 QKV width"))?;
+                w.expect(&format!("{prefix}.attn_qkv.weight"), &[d, packed])?;
+                w.expect(
+                    &format!("{prefix}.ffn_up.weight"),
+                    &[
+                        d,
+                        ff.checked_mul(2).ok_or_else(|| bad("PLaMo 3 FFN width"))?,
+                    ],
+                )?;
+                w.expect(&format!("{prefix}.ffn_down.weight"), &[ff, d])?;
+                if let Some(Value::Array(_, v)) = meta("attention.sliding_window_pattern") {
+                    if v.len() != count || int("attention.sliding_window_pattern", i, 2)? > 1 {
+                        return Err(bad("PLaMo 3 window mask"));
+                    }
+                }
+            }
+            if arch == Arch::COGVLM {
+                let ff = int("feed_forward_length", i, 0)?;
+                if kv != heads
+                    || heads.checked_mul(width) != Some(d)
+                    || rot != width
+                    || ff == 0
+                    || experts != 0
+                {
+                    return Err(bad("CogVLM geometry"));
+                }
+                let fused = d.checked_mul(3).ok_or_else(|| bad("CogVLM QKV width"))?;
+                for (attn, mlp) in [("attn", "ffn"), ("vis_attn", "vis")] {
+                    w.expect(&format!("{prefix}.{attn}_qkv.weight"), &[d, fused])?;
+                    w.expect(&format!("{prefix}.{attn}_output.weight"), &[d, d])?;
+                    for key in ["gate", "up"] {
+                        w.expect(&format!("{prefix}.{mlp}_{key}.weight"), &[d, ff])?;
+                    }
+                    w.expect(&format!("{prefix}.{mlp}_down.weight"), &[ff, d])?;
+                }
+            }
             if arch == Arch::TALKIE {
                 w.expect(&format!("{prefix}.attn_q_norm.weight"), &[1, heads])?;
                 w.expect(&format!("{prefix}.layer_output_scale.weight"), &[1])?;
@@ -1138,10 +1249,20 @@ impl CpuGraph {
                 && used > 0
                 && step != 0
                 && (i + 1) % step == 0;
-            let swa = llama4 && int("attention.sliding_window", 0, 8192)? != 0;
+            let swa = llama4 && int("attention.sliding_window", 0, LLAMA4_CHUNK)? != 0;
             let pattern = "attention.sliding_window_pattern";
             // mirrors: src/models/openai-moe.cpp, alternating local and full attention
-            let period = int(pattern, i, if arch == Arch::OPENAI_MOE { 2 } else { 4 })?;
+            let period = int(
+                pattern,
+                i,
+                if arch == Arch::OPENAI_MOE {
+                    2
+                } else if arch == Arch::PLAMO3 {
+                    8
+                } else {
+                    4
+                },
+            )?;
             let local_pattern = if matches!(meta(pattern), Some(Value::Array(..))) {
                 period != 0
             } else {
@@ -1171,7 +1292,7 @@ impl CpuGraph {
             let exa_local =
                 (arch == Arch::EXAONE4 && count == 64 || arch == Arch::EXAONE_MOE) && local_pattern;
             let mixed_local = laguna_local || interleaved && local_pattern;
-            let af_local = (spark || matches!(arch, Arch::MELLUM | Arch::AFMOE))
+            let af_local = (spark || matches!(arch, Arch::PLAMO3 | Arch::MELLUM | Arch::AFMOE))
                 && int("attention.sliding_window", 0, 0)? > 0
                 && local_pattern;
             let openai_local = arch == Arch::OPENAI_MOE && local_pattern;
@@ -1183,7 +1304,10 @@ impl CpuGraph {
                 || exa_local
                 || cohere_local && arch == Arch::COHERE2
             {
-                float("rope.freq_base_swa", base)?
+                float(
+                    "rope.freq_base_swa",
+                    if arch == Arch::PLAMO3 { 10000. } else { base },
+                )?
             } else {
                 base
             };
@@ -1307,7 +1431,7 @@ impl CpuGraph {
                 let n = if arch == Arch::COHERE2MOE && int("expert_feed_forward_length", i, 0)? == 0
                 {
                     ff
-                } else if matches!(arch, Arch::MELLUM | Arch::LLADA_MOE) {
+                } else if matches!(arch, Arch::MELLUM | Arch::LLADA_MOE | Arch::RND1) {
                     match int("expert_feed_forward_length", i, 0)? {
                         0 => ff / used,
                         n => n,
@@ -1523,7 +1647,8 @@ impl CpuGraph {
             // mirrors: src/models/granite-swa.cpp
             let window = if small_local {
                 4096
-            } else if mixed_local
+            } else if arch == Arch::MOSHI
+                || mixed_local
                 || ergo && local_pattern
                 || af_local
                 || openai_local
@@ -1687,7 +1812,7 @@ impl CpuGraph {
             if spark || arch == Arch::STEP35 && w.has(&format!("{prefix}.attn_gate.weight")) {
                 w.expect(&format!("{prefix}.attn_gate.weight"), &[d, heads])?;
             }
-            let (value_width, value_scale) = if arch == Arch::MIMO2 {
+            let (value_width, value_scale) = if matches!(arch, Arch::MIMO2 | Arch::PLAMO3) {
                 let size = int("attention.value_length", 0, d / h)?;
                 if size == 0 {
                     return Err(bad("value length"));
@@ -1704,11 +1829,23 @@ impl CpuGraph {
                     Some(Value::F32(v)) if v.is_finite() => *v,
                     _ => return Err(bad("attention.value_scale")),
                 };
-                (size, scale)
+                (size, if arch == Arch::PLAMO3 { 1. } else { scale })
             } else {
                 (width, 1.)
             };
+            // Sparse indexes, latent attention and recurrent kernels consume
+            // their own history layouts. Ordinary local layers read a ring.
+            let ring = taps > 0
+                || chunk
+                || (window > 0
+                    && msa.is_none()
+                    && mla.is_none()
+                    && !rwkv
+                    && ssm.is_none()
+                    && delta.is_none()
+                    && kda.is_none());
             layers.push(Layer {
+                ring,
                 normalize_after: normalize_loops && i + 1 == count && slot + 1 < slots,
                 yarn: yarn.filter(|_| window == 0),
                 value_width,
@@ -1741,7 +1878,34 @@ impl CpuGraph {
                 base,
             });
         }
+        let bounded = layers.iter().any(|l| l.ring);
+        // A recurrent buffer needs one current state and the last K-1
+        // convolution inputs. Falcon-H1 keeps its SSM buffers after all KV layers.
+        let mut recurrent_limits = Vec::new();
+        if rwkv
+            || layers
+                .iter()
+                .any(|l| l.ssm.is_some() || l.delta.is_some() || l.kda.is_some())
+        {
+            if arch == Arch::FALCON_H1 {
+                recurrent_limits.resize(layers.len(), None);
+            }
+            recurrent_limits.extend(layers.iter().map(|l| {
+                if rwkv {
+                    return Some(1);
+                }
+                l.ssm
+                    .as_ref()
+                    .map(|s| s.kernel)
+                    .or_else(|| l.delta.as_ref().map(|d| d.kernel))
+                    .or_else(|| l.kda.as_ref().map(|k| k.taps))
+                    .map(|kernel| kernel.saturating_sub(1).max(1))
+            }));
+        }
         Ok(Self {
+            bounded,
+            recurrent_limits,
+            text_rope_sections,
             residual,
             temperature,
             floor,
@@ -1762,7 +1926,12 @@ impl CpuGraph {
             logit_scale,
             mla,
             gemma,
-            post: post || ergo || maion || is_bienenelfe || arch == Arch::DOMYN_EDGE,
+            post: post
+                || arch == Arch::PLAMO3
+                || ergo
+                || maion
+                || is_bienenelfe
+                || arch == Arch::DOMYN_EDGE,
             attn_cap,
             final_cap,
             scale,
@@ -1797,10 +1966,11 @@ impl CpuGraph {
         Session {
             routes: vec![],
             positions: vec![],
+            replay_inputs: vec![],
             g: self,
             flash,
             cache: (0..self.layers.len() * if self.arch == Arch::FALCON_H1 { 2 } else { 1 })
-                .map(|_| vec![])
+                .map(|_| VecDeque::new())
                 .collect(),
         }
     }
@@ -1846,7 +2016,10 @@ impl CpuGraph {
             }
             return Ok(x);
         }
-        let w = if self.arch == Arch::FALCON_H1 && name.ends_with(".ffn_norm") {
+        let w = if self.arch == Arch::FALCON_H1 && name.ends_with(".ffn_norm")
+            || self.arch == Arch::PLAMO3
+                && (name.ends_with(".post_attention_norm") || name.ends_with(".post_ffw_norm"))
+        {
             self.w.expect(name, &[x.len()])?
         } else {
             self.w.expect(&format!("{name}.weight"), &[x.len()])?
@@ -1931,7 +2104,7 @@ impl CpuGraph {
         {
             return Ok(());
         }
-        let factors = if self.arch == Arch::LLADA
+        let factors = if matches!(self.arch, Arch::LLADA | Arch::COGVLM)
             || matches!(self.arch, Arch::GEMMA4 | Arch::LFM3) && l.window > 0
         {
             None
@@ -1952,6 +2125,7 @@ impl CpuGraph {
                 Arch::GEMMA_EMBEDDING
                     | Arch::GEMMA4
                     | Arch::GEMMA3
+                    | Arch::PLAMO3
                     | Arch::QWEN3
                     | Arch::VLLM_DECISION2
                     | Arch::OPENELM
@@ -1977,6 +2151,7 @@ impl CpuGraph {
                     | Arch::KOLIBRI1
                     | Arch::QWEN3MOE
                     | Arch::LLADA_MOE
+                    | Arch::RND1
                     | Arch::QWEN3VLMOE
                     | Arch::CLOVER_MOE
                     | Arch::QWEN35MOE
@@ -1993,6 +2168,7 @@ impl CpuGraph {
                 let (a, b) = if matches!(
                     self.arch,
                     Arch::BAILINGMOE
+                        | Arch::MOSHI
                         | Arch::ERGO
                         | Arch::LLAMA
                         | Arch::MAINCODER
@@ -2030,6 +2206,13 @@ impl CpuGraph {
                 } else {
                     (j, j + l.rot / 2)
                 };
+                // mirrors: ggml_mrope_cache_init repeats the section schedule.
+                if self
+                    .text_rope_sections
+                    .is_some_and(|(period, start)| j % period >= start)
+                {
+                    continue;
+                }
                 let theta = pos as f32 * l.base.powf(-2. * j as f32 / l.rot as f32)
                     / factors.map_or(1., |v| v[j]);
                 let (s, c) = l
@@ -2040,7 +2223,7 @@ impl CpuGraph {
             // mirrors: src/models/hunyuan-moe.cpp and hunyuan-vl.cpp and src/models/maincoder.cpp
             if matches!(
                 self.arch,
-                Arch::MAINCODER | Arch::HUNYUAN_DENSE | Arch::HUNYUAN_MOE
+                Arch::MAINCODER | Arch::HUNYUAN_VL | Arch::HUNYUAN_DENSE | Arch::HUNYUAN_MOE
             ) {
                 rms(head, self.eps, self.w.expect(name, &[width])?)
             }
@@ -2049,17 +2232,19 @@ impl CpuGraph {
     }
     fn attention(
         &self,
-        l: &Layer,
+        layer: (&Layer, bool),
         x: &[f32],
-        cache: &[Entry],
+        (cache, wrapped): (&[Entry], &[Entry]),
         timeline: (&[usize], usize, Option<usize>),
         shared: Option<&Entry>,
         flash: bool,
     ) -> Result<(Vec<f32>, Entry)> {
+        let (l, vision) = layer;
+        let attn = if vision { "vis_attn" } else { "attn" };
         let p = &l.prefix;
         // mirrors: src/models/deci.cpp
         if l.taps != 0 {
-            return lfm::step(&self.w, p, x, cache, l.taps);
+            return lfm::step(&self.w, p, x, (cache, wrapped), l.taps);
         }
         if self.arch == Arch::DECI && l.kv == 0 {
             return Ok((
@@ -2076,7 +2261,7 @@ impl CpuGraph {
         if let Some(delta) = &l.delta {
             return delta.step(self, p, x, cache);
         }
-        let proj = |s: &str| self.w.linear(&format!("{p}.attn_{s}"), x, None);
+        let proj = |s: &str| self.w.linear(&format!("{p}.{attn}_{s}"), x, None);
         let nq = l.heads * l.width;
         let nk = l.kv * l.width;
         let nv = l.kv * l.value_width;
@@ -2089,7 +2274,7 @@ impl CpuGraph {
             .ok_or_else(|| bad(p))?;
         let (mut q, mut k, mut v) = if shared.is_some() {
             (proj("q")?, vec![], vec![])
-        } else if self.w.has(&format!("{p}.attn_qkv.weight")) {
+        } else if self.w.has(&format!("{p}.{attn}_qkv.weight")) {
             let mut all = proj("qkv")?;
             if all.len().checked_sub(qdim).and_then(|n| n.checked_sub(nk)) != Some(nv) {
                 return Err(bad("QKV"));
@@ -2233,7 +2418,7 @@ impl CpuGraph {
                 }
             }
         } else if self.arch == Arch::LLAMA4 {
-            let scale = 1. + 0.1 * (1. + ((pos + 1) / 8192) as f32).ln();
+            let scale = 1. + 0.1 * (1. + ((pos + 1) / LLAMA4_CHUNK) as f32).ln();
             for v in &mut q {
                 *v *= scale
             }
@@ -2244,9 +2429,7 @@ impl CpuGraph {
                 *v *= temp
             }
         }
-        let cache = if l.chunk {
-            &cache[positions.partition_point(|&v| v < pos / 8192 * 8192)..]
-        } else if l.window > 0 {
+        let cache = if l.window > 0 && !l.ring {
             &cache[positions.partition_point(|&v| v < (pos + 1).saturating_sub(l.window))..]
         } else {
             cache
@@ -2298,6 +2481,7 @@ impl CpuGraph {
             };
             let rows = cache
                 .iter()
+                .chain(wrapped)
                 .chain(std::iter::once(shared.unwrap_or(&entry)))
                 .enumerate()
                 .filter(|(index, _)| {
@@ -2308,7 +2492,7 @@ impl CpuGraph {
                 .map(|(index, e)| {
                     let distance = pos
                         - positions
-                            .get(positions.len() - cache.len() + index)
+                            .get(positions.len() - cache.len() - wrapped.len() + index)
                             .copied()
                             .unwrap_or(pos);
                     (
@@ -2382,7 +2566,7 @@ impl CpuGraph {
                 if self.arch == Arch::BITNET {
                     out = self.norm(&format!("{p}.attn_sub_norm"), out)?;
                 }
-                let name = format!("{p}.attn_output");
+                let name = format!("{p}.{attn}_output");
                 let mut y = self.w.linear(&name, &out, None)?;
                 if let Some(slot) = slot {
                     self.w.adapt(&name, &out, slot, &mut y)?;
@@ -2399,10 +2583,21 @@ impl CpuGraph {
     }
     // mirrors: src/llama-graph.cpp::build_moe_ffn
     fn ff(&self, l: &Layer, x: &[f32], residual: &[f32], slot: Option<usize>) -> Result<Vec<f32>> {
+        self.ff_branch(l, x, residual, slot, false)
+    }
+    fn ff_branch(
+        &self,
+        l: &Layer,
+        x: &[f32],
+        residual: &[f32],
+        slot: Option<usize>,
+        vision: bool,
+    ) -> Result<Vec<f32>> {
+        let mlp = if vision { "vis" } else { "ffn" };
         let p = &l.prefix;
         let run = |id: Option<usize>, x: &[f32], suffix: &str| {
             let linear = |s: &str, v: &[f32]| -> Result<Vec<f32>> {
-                let name = format!("{p}.ffn_{s}{suffix}");
+                let name = format!("{p}.{mlp}_{s}{suffix}");
                 let mut y = self.w.linear(&name, v, id)?;
                 if self.arch == Arch::OPENAI_MOE {
                     let expert = id.ok_or_else(|| bad("OpenAI expert index"))?;
@@ -2472,7 +2667,10 @@ impl CpuGraph {
             // mirrors: src/models/phi3.cpp::graph, fused SwiGLU
             // mirrors: src/models/chatglm.cpp and glm4.cpp
             let gate = if fused
-                || matches!(self.arch, Arch::PHI3 | Arch::CHATGLM | Arch::GLM4)
+                || matches!(
+                    self.arch,
+                    Arch::PLAMO3 | Arch::PHI3 | Arch::CHATGLM | Arch::GLM4
+                )
                 || (self.arch == Arch::GRANITE_SWA && suffix == "_shexp")
             {
                 if up.len() % 2 != 0 {
@@ -2592,6 +2790,7 @@ impl CpuGraph {
         ids.truncate(l.experts_used);
         let mut out = vec![0.; x.len()];
         let weight = |i: usize| probs[i];
+        // mirrors: src/models/rnd1.cpp normalizes the selected softmax weights.
         let z: f32 = if !matches!(
             self.arch,
             Arch::QWEN2MOE | Arch::LLADA_MOE | Arch::JAMBA | Arch::OLMOE | Arch::DEEPSEEK
@@ -2696,20 +2895,52 @@ impl CpuGraph {
     }
 }
 impl Session<'_> {
-    /// Number of tokens in the cache.
+    /// Logical sequence length, including positions evicted from sliding attention.
     pub fn len(&self) -> usize {
-        self.cache[0].len()
+        self.positions.len()
     }
     /// Whether the sequence is empty.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    /// Discard tokens following a prefix.
+    /// Number of resident history rows in the first layer.
+    pub fn cached_rows(&self) -> usize {
+        self.cache[0].len()
+    }
+
+    /// Total stored history rows across all cache buffers, counting shared KV once.
+    pub fn total_cached_rows(&self) -> usize {
+        self.cache.iter().map(|rows| rows.len()).sum()
+    }
+
+    /// Zero-based layer supplying history, including Gemma 4 shared KV.
+    pub fn cache_owner(&self, layer: usize) -> Option<usize> {
+        self.g.layers.get(layer).map(|l| l.source.unwrap_or(layer))
+    }
+
+    /// Resident rows visible to this layer. Shared layers report their owner's rows.
+    pub fn cached_rows_for_layer(&self, layer: usize) -> Option<usize> {
+        self.cache_owner(layer).map(|owner| self.cache[owner].len())
+    }
+
+    /// Discard tokens following a prefix. Evicted rows are replayed on the next append.
     pub fn truncate(&mut self, n: usize) {
+        if n >= self.len() {
+            return;
+        }
+        let rebuild = !self.g.recurrent_limits.is_empty()
+            || self.g.bounded
+                && self
+                    .g
+                    .layers
+                    .iter()
+                    .zip(&self.cache)
+                    .any(|(l, rows)| l.source.is_none() && rows.len() < self.len());
+        self.replay_inputs.truncate(n);
         self.positions.truncate(n);
         self.routes.truncate(n);
         for layer in &mut self.cache {
-            layer.truncate(n)
+            layer.truncate(if rebuild { 0 } else { n })
         }
     }
     /// Append a nonempty prompt, rolling back on failure.
@@ -2728,6 +2959,11 @@ impl Session<'_> {
     /// Append a token and return next-token logits.
     pub fn decode(&mut self, id: usize) -> Result<Vec<f32>> {
         let pos = self.positions.last().map_or(0, |p| p + 1);
+        self.decode_at(id, pos)
+    }
+    /// Append a token at an explicit zero-based position. Positions may repeat
+    /// or skip ahead but must stay below the context limit and never decrease.
+    pub fn decode_at(&mut self, id: usize, pos: usize) -> Result<Vec<f32>> {
         Ok(self.step(Some(id), &[], pos)?.0)
     }
     pub(crate) fn step(
@@ -2741,6 +2977,20 @@ impl Session<'_> {
                 ErrorKind::Unsupported,
                 "use Model::decision_scores",
             ));
+        }
+        if (self.g.bounded || !self.g.recurrent_limits.is_empty())
+            && !self.is_empty()
+            && self.cached_rows() == 0
+        {
+            // Rebuild separately so a failed replay leaves the prefix intact.
+            let mut rebuilt = self.g.session(self.flash);
+            for (input, &position) in self.replay_inputs.iter().zip(&self.positions) {
+                match input {
+                    crate::Input::Token(id) => rebuilt.forward(Some(*id), &[], position)?,
+                    crate::Input::Embedding(row) => rebuilt.forward(None, row, position)?,
+                };
+            }
+            *self = rebuilt;
         }
         self.forward(token, embedding, pos)
     }
@@ -2809,8 +3059,43 @@ impl Session<'_> {
         let mut pending = Vec::new();
         let mut recurrent_rows = vec![];
         let mut selected = Vec::new();
+        // mirrors: src/models/cogvlm.cpp selects visual experts for projected embeddings.
+        // A local layer holds a suffix of the logical positions. Equal
+        // positions must stay together, even across a ring wrap.
+        let expired = |i: usize, resident: usize| {
+            if !g.bounded || !g.layers[i].ring {
+                return 0;
+            }
+            let layer = &g.layers[i];
+            if layer.chunk {
+                // All resident rows belong to the previous token's block.
+                let start = pos / LLAMA4_CHUNK * LLAMA4_CHUNK;
+                return if self.positions.last().is_some_and(|&last| last < start) {
+                    resident
+                } else {
+                    0
+                };
+            }
+            if layer.taps != 0 || layer.window == 0 {
+                return 0;
+            }
+            let floor = (pos + 1).saturating_sub(layer.window);
+            self.positions[self.positions.len() - resident..].partition_point(|p| *p < floor)
+        };
+        let vision = g.arch == Arch::COGVLM && token.is_none();
         for (i, l) in g.layers.iter().enumerate() {
-            let cache = &self.cache[l.source.unwrap_or(i)];
+            let owner = l.source.unwrap_or(i);
+            let history = &mut self.cache[owner];
+            let (cache, wrapped): (&[Entry], &[Entry]) = if g.layers[owner].ring {
+                let evict = expired(owner, history.len());
+                let (a, b) = history.as_slices();
+                (
+                    &a[evict.min(a.len())..],
+                    &b[evict.saturating_sub(a.len())..],
+                )
+            } else {
+                (history.make_contiguous(), &[])
+            };
             let p = &l.prefix;
             if g.wkv != 0 {
                 pending.push(g.rwkv_block(l, &mut x, cache.last(), &mut first)?);
@@ -2861,9 +3146,9 @@ impl Session<'_> {
                 mla.step(g, l, &a, cache, pos, &mut selected)?
             } else {
                 g.attention(
-                    l,
+                    (l, vision),
                     query.as_deref().unwrap_or(&a),
-                    cache,
+                    (cache, wrapped),
                     (&self.positions, pos, slot),
                     l.source.map(|j| &pending[j]),
                     self.flash,
@@ -2885,7 +3170,8 @@ impl Session<'_> {
             // mirrors: src/models/falcon-h1.cpp. Commit both histories together.
             if g.arch == Arch::FALCON_H1 {
                 let ssm = l.ssm.as_ref().ok_or_else(|| bad("Falcon-H1 SSM"))?;
-                let (state_out, row) = ssm.step(g, p, &a, &self.cache[g.layers.len() + i])?;
+                let (state_out, row) =
+                    ssm.step(g, p, &a, self.cache[g.layers.len() + i].make_contiguous())?;
                 add(&mut y, &state_out)?;
                 recurrent_rows.push(row);
             }
@@ -2953,7 +3239,7 @@ impl Session<'_> {
             for (v, a) in b.iter_mut().zip(&l.ada) {
                 *v *= 1. + a
             }
-            let ff = g.ff(l, &b, arctic.as_deref().unwrap_or(&x), slot)?;
+            let ff = g.ff_branch(l, &b, arctic.as_deref().unwrap_or(&x), slot, vision)?;
             let mut ff = if g.swin {
                 g.norm(&format!("{p}.ffn_norm"), ff)?
             } else if g.arch == Arch::GROK && g.w.has(&format!("{p}.layer_output_norm.weight")) {
@@ -3045,12 +3331,49 @@ impl Session<'_> {
         if !out.iter().all(|v| v.is_finite()) {
             return Err(bad("non-finite logits"));
         }
-        for (c, e) in self
+        // Preserve the finite check on actual model scores before masking.
+        if g.arch == Arch::MOSHI {
+            out.resize(g.w.get("token_embd.weight")?.dims[1], f32::NEG_INFINITY);
+        }
+        for (i, (c, e)) in self
             .cache
             .iter_mut()
             .zip(pending.into_iter().chain(recurrent_rows))
+            .enumerate()
         {
-            c.push(e)
+            if let Some(&Some(limit)) = g.recurrent_limits.get(i) {
+                if c.len() == limit {
+                    c.pop_front();
+                }
+                // Only the newest row needs its matrix. Older rows still
+                // supply raw convolution inputs through k.
+                if let Some(previous) = c.back_mut() {
+                    previous.v = Vec::new();
+                }
+                c.push_back(e);
+                continue;
+            }
+            // Gemma 4 readers use the owner's pending row and its stored history.
+            if g.layers.get(i).is_some_and(|l| l.source.is_some()) {
+                continue;
+            }
+            // Evict only after all layers and the output projection succeed.
+            // Short convolutions need taps - 1 previous inputs during the
+            // forward pass. Retire the oldest only when committing this row.
+            let evict = match g.layers.get(i) {
+                Some(l) if l.taps != 0 => c.len().saturating_sub(l.taps - 2),
+                _ => expired(i, c.len()),
+            };
+            if evict != 0 {
+                c.drain(..evict);
+            }
+            c.push_back(e)
+        }
+        if g.bounded || !g.recurrent_limits.is_empty() {
+            self.replay_inputs.push(match token {
+                Some(id) => crate::Input::Token(id),
+                None => crate::Input::Embedding(embedding.to_vec()),
+            });
         }
         if let Some((_, _, state)) = route {
             self.routes.push(state);

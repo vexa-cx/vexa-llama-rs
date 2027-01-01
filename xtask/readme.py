@@ -10,7 +10,7 @@ active = set(re.findall(r"Arch::(\w+) => Ok\(CpuGraph::build\)", (src / "dispatc
 assert len(names) == 188 and active <= names.keys()
 enc = {key for key in active if "BERT" in key or key in {"GEMMA_EMBEDDING","LLAMA_EMBED"}}
 heads = {"VLLM_DECISION2"}
-diffusion = {"DREAM", "LLADA", "LLADA_MOE"}
+diffusion = {"DREAM", "LLADA", "LLADA_MOE", "RND1"}
 dec = active - enc - heads - diffusion
 pending = names.keys() - active
 

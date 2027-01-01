@@ -2046,7 +2046,7 @@
 | `src/models/clip.cpp` | `llama` | todo |
 | `src/models/clover-moe.cpp` | `llama` | partial — grouped_query_forward, clover_schedule |
 | `src/models/codeshell.cpp` | `llama` | partial — grouped_query_forward |
-| `src/models/cogvlm.cpp` | `llama` | todo |
+| `src/models/cogvlm.cpp` | `llama` | partial — grouped_query_forward, cogvlm_visual_experts |
 | `src/models/cohere-asr-v2.cpp` | `llama` | todo |
 | `src/models/cohere2.cpp` | `llama` | partial — grouped_query_forward, cohere_local_and_global |
 | `src/models/cohere2moe.cpp` | `llama` | partial — grouped_query_forward |
@@ -2077,15 +2077,15 @@
 | `src/models/exaone4.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/falcon-h1.cpp` | `llama` | partial — grouped_query_forward, parallel_hybrid_history |
 | `src/models/falcon.cpp` | `llama` | partial — grouped_query_forward |
-| `src/models/flint.cpp` | `llama` | partial — grouped_query_forward, flint_independent_masks |
+| `src/models/flint.cpp` | `llama` | partial — grouped_query_forward, flint_independent_masks, windowed_expert_cache |
 | `src/models/gemma-embedding.cpp` | `llama` | partial — dense_variants |
 | `src/models/gemma-embedding2.cpp` | `llama` | todo |
 | `src/models/gemma.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
-| `src/models/gemma2.cpp` | `llama` | partial — dense_variants, grouped_query_forward, gemma_local_mask |
-| `src/models/gemma3.cpp` | `llama` | partial — dense_variants, grouped_query_forward, gemma_local_mask |
+| `src/models/gemma2.cpp` | `llama` | partial — dense_variants, grouped_query_forward, gemma_local_mask, gemma_cache_owners |
+| `src/models/gemma3.cpp` | `llama` | partial — dense_variants, grouped_query_forward, gemma_local_mask, gemma_cache_owners |
 | `src/models/gemma3n.cpp` | `llama` | todo |
 | `src/models/gemma4-assistant.cpp` | `llama` | todo |
-| `src/models/gemma4.cpp` | `llama` | partial — grouped_query_forward |
+| `src/models/gemma4.cpp` | `llama` | partial — grouped_query_forward, gemma_cache_owners |
 | `src/models/glm-dsa.cpp` | `llama` | partial — grouped_query_forward, shared_indexer_replay |
 | `src/models/glm4-moe.cpp` | `llama` | partial — grouped_query_forward, glm_expert_selection |
 | `src/models/glm4.cpp` | `llama` | partial — grouped_query_forward |
@@ -2094,7 +2094,7 @@
 | `src/models/gptneox.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/granite-hybrid.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/granite-moe.cpp` | `llama` | partial — grouped_query_forward |
-| `src/models/granite-swa.cpp` | `llama` | partial — grouped_query_forward, granite_attention_sinks |
+| `src/models/granite-swa.cpp` | `llama` | partial — grouped_query_forward, granite_attention_sinks, windowed_expert_cache |
 | `src/models/granite-switch.cpp` | `llama` | partial — grouped_query_forward, switched_adapters, router_matches_causal_softmax |
 | `src/models/granite.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
 | `src/models/grok.cpp` | `llama` | partial — grouped_query_forward |
@@ -2102,7 +2102,7 @@
 | `src/models/hrm-text.cpp` | `llama` | todo |
 | `src/models/hunyuan-dense.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/hunyuan-moe.cpp` | `llama` | partial — grouped_query_forward |
-| `src/models/hunyuan-vl.cpp` | `llama` | todo |
+| `src/models/hunyuan-vl.cpp` | `llama` | partial — grouped_query_forward, hunyuan_vl_text_positions |
 | `src/models/hy-v3.cpp` | `llama` | todo |
 | `src/models/hy-v4-flash.cpp` | `llama` | todo |
 | `src/models/hy-v4.cpp` | `llama` | todo |
@@ -2121,16 +2121,16 @@
 | `src/models/kokoro.cpp` | `llama` | todo |
 | `src/models/laguna.cpp` | `llama` | partial — grouped_query_forward, laguna_gate_layouts, windowed_yarn |
 | `src/models/lfm-base.cpp` | `llama` | partial — grouped_query_forward, causal_channel_order |
-| `src/models/lfm2.cpp` | `llama` | partial — grouped_query_forward, shortconv_validation |
-| `src/models/lfm2moe.cpp` | `llama` | partial — grouped_query_forward, shortconv_validation |
-| `src/models/lfm3.cpp` | `llama` | partial — grouped_query_forward, shortconv_validation |
+| `src/models/lfm2.cpp` | `llama` | partial — grouped_query_forward, shortconv_validation, liquid_cache |
+| `src/models/lfm2moe.cpp` | `llama` | partial — grouped_query_forward, shortconv_validation, liquid_cache |
+| `src/models/lfm3.cpp` | `llama` | partial — grouped_query_forward, shortconv_validation, liquid_cache, liquid_cache_position_gaps |
 | `src/models/lilicorr.cpp` | `llama` | todo |
 | `src/models/limite.cpp` | `llama` | todo |
 | `src/models/llada-moe.cpp` | `llama` | partial — diffusion_forward |
 | `src/models/llada.cpp` | `llama` | partial — diffusion_forward |
 | `src/models/llama-embed.cpp` | `llama` | partial — dense_variants |
 | `src/models/llama.cpp` | `llama` | partial — single_llama_layer, dense_rope, dense_layers, dense_missing, golden_generation, quantized_generation, incremental_reference, grouped_query_forward |
-| `src/models/llama4.cpp` | `llama` | partial — grouped_query_forward |
+| `src/models/llama4.cpp` | `llama` | partial — grouped_query_forward, llama4_chunk_cache |
 | `src/models/maincoder.cpp` | `llama` | partial — maincoder_rotary_norm, grouped_query_forward |
 | `src/models/maion-coder.cpp` | `llama` | partial — grouped_query_forward, maion_latent_routing |
 | `src/models/mamba-base.cpp` | `llama` | partial — grouped_query_forward |
@@ -2139,7 +2139,7 @@
 | `src/models/maple.cpp` | `llama` | partial — grouped_query_forward, maple_local_attention |
 | `src/models/mellum.cpp` | `llama` | partial — grouped_query_forward, mellum_router_defaults, windowed_yarn |
 | `src/models/metis16.cpp` | `llama` | todo |
-| `src/models/mimo2.cpp` | `llama` | partial — grouped_query_forward, mimo_value_geometry |
+| `src/models/mimo2.cpp` | `llama` | partial — grouped_query_forward, mimo_value_geometry, windowed_expert_cache |
 | `src/models/minicpm.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
 | `src/models/minicpm3.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/minicpm5-moe.cpp` | `llama` | partial — grouped_query_forward |
@@ -2151,7 +2151,7 @@
 | `src/models/mistral4.cpp` | `llama` | partial — grouped_query_forward, mistral4_latent_attention |
 | `src/models/models.h` | `llama` | todo |
 | `src/models/modern-bert.cpp` | `llama` | partial — encoder_layouts (bidirectional forward and rank) |
-| `src/models/moshi.cpp` | `llama` | todo |
+| `src/models/moshi.cpp` | `llama` | partial — grouped_query_forward, moshi_input_only_tokens, moshi_window_per_layer, moshi_ring_rewind, moshi_ring_frame_rollback |
 | `src/models/mpt.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/muse-glimmer.cpp` | `llama` | todo |
 | `src/models/muse-spark.cpp` | `llama` | todo |
@@ -2163,9 +2163,9 @@
 | `src/models/nomic-bert-moe.cpp` | `llama` | partial — encoder_layouts (bidirectional forward and rank) |
 | `src/models/nomic-bert.cpp` | `llama` | partial — encoder_layouts (bidirectional forward and rank) |
 | `src/models/olmo.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
-| `src/models/olmo2.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
+| `src/models/olmo2.cpp` | `llama` | partial — dense_variants, grouped_query_forward, sparse_positions_in_local_windows |
 | `src/models/olmoe.cpp` | `llama` | partial — grouped_query_forward, expert_mass |
-| `src/models/openai-moe.cpp` | `llama` | partial — grouped_query_forward, openai_selected_experts |
+| `src/models/openai-moe.cpp` | `llama` | partial — grouped_query_forward, openai_selected_experts, windowed_expert_cache |
 | `src/models/openelm.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/orion.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/paddleocr.cpp` | `llama` | partial — grouped_query_forward |
@@ -2175,7 +2175,7 @@
 | `src/models/phimoe.cpp` | `llama` | partial — grouped_query_forward, expert_mass |
 | `src/models/plamo.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/plamo2.cpp` | `llama` | todo |
-| `src/models/plamo3.cpp` | `llama` | todo |
+| `src/models/plamo3.cpp` | `llama` | partial — grouped_query_forward, plamo3_window_schedule |
 | `src/models/plm.cpp` | `llama` | partial — grouped_query_forward, plm_projection |
 | `src/models/pockettts.cpp` | `llama` | todo |
 | `src/models/qwen.cpp` | `llama` | partial — grouped_query_forward |
@@ -2194,7 +2194,7 @@
 | `src/models/raon1-mini.cpp` | `llama` | todo |
 | `src/models/refact.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/ricursive.cpp` | `llama` | todo |
-| `src/models/rnd1.cpp` | `llama` | todo |
+| `src/models/rnd1.cpp` | `llama` | partial — diffusion_forward, iterative_diffusion, rnd1_normalizes_selected_experts |
 | `src/models/rwkv6-base.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/rwkv6.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/rwkv6qwen2.cpp` | `llama` | partial — grouped_query_forward, qrwkv_grouped_heads |
@@ -2202,13 +2202,13 @@
 | `src/models/rwkv7.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/seed-oss.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/sensenova-u1.cpp` | `llama` | todo |
-| `src/models/smallthinker.cpp` | `llama` | partial — grouped_query_forward |
+| `src/models/smallthinker.cpp` | `llama` | partial — grouped_query_forward, sparse_positions_in_local_windows |
 | `src/models/smollm3.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
-| `src/models/spark2-5.cpp` | `llama` | partial — grouped_query_forward, spark_head_gates |
+| `src/models/spark2-5.cpp` | `llama` | partial — grouped_query_forward, spark_head_gates, spark_mixed_cache |
 | `src/models/stablelm.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/starcoder.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/starcoder2.cpp` | `llama` | partial — grouped_query_forward |
-| `src/models/step35.cpp` | `llama` | partial — grouped_query_forward, step35_head_gates |
+| `src/models/step35.cpp` | `llama` | partial — grouped_query_forward, step35_head_gates, windowed_expert_cache |
 | `src/models/t5.cpp` | `llama` | todo |
 | `src/models/t5encoder.cpp` | `llama` | todo |
 | `src/models/talkie.cpp` | `llama` | partial — talkie_embedding_skip, grouped_query_forward |

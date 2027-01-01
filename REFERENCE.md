@@ -46,7 +46,7 @@ GLM-DSA uses adjacent rotary pairs for its sparse indexer. A shared layer takes 
 
 Nemotron-H supports the dense causal layout with separate Mamba 2, attention and squared ReLU feed-forward blocks. The fixture excludes routed experts and multi-token prediction.
 
-LFM2, LFM2-MoE and LFM3 use causal short convolutions on layers with zero KV heads. A convolution of width K reads the current gated input and up to K−1 previous inputs, with zeros for missing history. Sessions retain older projected inputs to support truncation. LFM2-MoE supports softmax and sigmoid routing. LFM3 applies a sigmoid gate per attention head and supports paired post norms. These fixtures cover causal text decoding. Non-causal and decision models are unsupported.
+LFM2, LFM2-MoE and LFM3 use causal short convolutions on layers with zero KV heads. A convolution of width K reads the current gated input and up to K−1 previous inputs, with zeros for missing history. Each convolution ring stores at most K−1 gated inputs in token order, even across position gaps or repeats. Local attention evicts by position. After eviction, truncation uses the retained token IDs or input embeddings and positions to reconstruct the prefix on the next append. LFM2-MoE supports softmax and sigmoid routing. LFM3 applies a sigmoid gate per attention head and supports paired post norms. These fixtures cover causal text decoding. Non-causal and decision models are unsupported.
 
 Falcon-H1 keeps the attention and Mamba 2 histories separate and adds both branch outputs before the residual connection. The loader accepts the upstream unsuffixed FFN norm tensor. For Falcon-H1, Granite Hybrid and Nemotron-H variants, a missing optional convolution bias is treated as zero. Nemotron-H-MoE uses sigmoid routing on the original input, optional paired latent projections, squared ReLU experts and a shared expert. The fixture selects two of four experts in one FFN block and one of three in another. The tests cover the causal trunk only.
 
@@ -56,9 +56,9 @@ EXAONE MoE covers alternating local rotary and global non-rotary attention. DOTS
 
 SmallThinker tests exercise gated ReLU experts and dense-first sliding attention with short sequences. BitNet tests cover the F32 graph and both intermediate RMS normalizations. Apertus accepts scalar or per-layer xIELU coefficients. These tests do not establish numerical parity with production checkpoints.
 
-Kimi Linear and BailingMoE3 test alternating recurrent KDA and compressed MLA layers on synthetic F32 text models. The session saves a recurrent matrix per token and layer to support exact prefix rollback. Long contexts can therefore consume substantial memory. Tests cover separate Q/K/V convolution weights and split MLA key/value projections. Production checkpoints, multi-axis positions and NextN remain unverified.
+Kimi Linear and BailingMoE3 test alternating recurrent KDA and compressed MLA layers on synthetic F32 text models. Each KDA layer retains its latest matrix and recent convolution inputs. MLA history grows with the prefix. Tests cover separate Q/K/V convolution weights and split MLA key/value projections. Production checkpoints, multi-axis positions and NextN remain unverified.
 
-RWKV6Qwen2 uses grouped keys and values with gated linear attention. ARWKV7 supports five or six time-mix streams depending on whether both output gate projections are present. Both use a single shifted input plus a recurrent matrix per layer and token. Tests exercise F32 synthetic models and cache replay. Numerical parity with production weights remains unverified.
+RWKV6Qwen2 uses grouped keys and values with gated linear attention. ARWKV7 supports five or six time-mix streams depending on whether both output gate projections are present. Both use a single shifted input plus the latest recurrent matrix per layer. Tests exercise F32 synthetic models and cache replay. Numerical parity with production weights remains unverified.
 
 OpenAI MoE tests cover alternating attention windows, attention sinks, projection biases and clipped SwiGLU with top-k routing. MiniMax M2 tests cover partial rotary positions and normalization across projected channels. Both use synthetic F32 weights.
 
@@ -70,7 +70,15 @@ Laguna supports per-head and per-channel softplus gates, shared experts and full
 
 Cohere2MoE supports parallel attention and FFN branches with split or fused routed experts. NextN is unsupported. MiniCPM5 MoE uses channel gates before the attention output projection and a selection bias for routed experts. Tests use synthetic F32 weights. Real checkpoint parity remains open.
 
-Dream, LLaDA and LLaDA-MoE support [bidirectional scoring and iterative generation](#diffusion-generation).
+Dream, LLaDA, LLaDA-MoE and RND1 support [bidirectional scoring and iterative generation](#diffusion-generation).
+
+Moshi accepts token IDs or precomputed frame embeddings at model width. All layers use the same positive sliding window. If the output head is shorter than the input vocabulary, the remaining scores are negative infinity. Those IDs remain valid inputs. Each layer keeps a ring of K/V rows within the active position window. Equal positions can occupy multiple rows. Raw audio processing and audio code generation remain unavailable.
+
+PLaMo 3 uses fused QKV and SwiGLU projections, per-head query and key normalization and separate post-attention and post-FFN RMS gains. Key and value widths can differ. With a positive sliding window the default pattern uses full attention every eighth layer. A scalar period or a layer mask can override this pattern. Without a sliding window every layer uses full attention.
+
+CogVLM routes token IDs to language projections and Input::Embedding rows to visual projections. Supply projected vectors at model width through Context::process. Both paths use the same KV history and unscaled RoPE with base 10000. This subset requires equal query and KV head counts. Raw image processing and the vision projector remain unavailable.
+
+Hunyuan-VL supports text tokens only. The decoder applies NTK frequency scaling and normalizes queries and keys after rotary encoding. Text uses positions [p, p, p, 0], leaving the fourth rotary section unchanged. Image inputs and independent spatial positions remain unsupported. Hunyuan Dense and Hunyuan-VL treat a single expert as a dense feed-forward layer.
 
 Spark 2.5 applies a sigmoid gate to each attention head before the output projection. Both local and global layers use rotary encoding. The local frequency base can differ. The CPU path uses an approximation of the error function for GeGLU. Tests alternate between two and three query heads.
 
@@ -110,7 +118,17 @@ session.truncate(2);
 let alternate = session.decode(44)?;
 ```
 
-Each session owns its history. A failed prompt append restores the prefix. Full K/V history and per-token Qwen3.5 and Qwen3-Next recurrent snapshots trade memory for exact rewind. Inline paired LoRA factors on 2D projections have unit scale. External adapter files, scaled RoPE outside the Laguna and Mellum YaRN paths, multimodal positions, multi-token prediction and general production checkpoint parity remain unverified or unsupported. The independent golden logits cover the tiny Llama case. The other forward tests check generated F32 inputs, shapes, cache behavior and online softmax agreement.
+Use `Session::decode_at(token, position)` for explicit zero-based positions. Positions may repeat or skip forward. The next `decode(token)` advances from the last position. Both the token count and positions are subject to the model context limit.
+
+Llama 4 local layers retain the current aligned block of 8,192 positions. When a token at position 8,192 follows position 8,191, each local layer starts a fresh block after the token succeeds. Global layers keep both tokens. Setting `attention.sliding_window` to zero disables chunking. Repeated positions can increase the number of rows per block.
+
+`Session::len()` counts the logical prefix. `Session::cached_rows()` reports resident rows in the first layer. Use `Session::cached_rows_for_layer(i)` for a zero-based layer index. It returns `None` outside the model. Ordinary causal attention layers with a positive resolved window evict local K/V rows by position. The runtime selects a ring from the layer configuration. Sparse indexing, latent attention and recurrent kernels use their own history layouts. With one token per position each local layer retains at most its window size. Repeated positions may retain more rows. Global layers retain the full prefix. Input IDs, projected embeddings and positions remain in memory for rewind. After truncation of an evicted prefix the cache is empty until the next append replays the retained inputs. Replay time grows with prefix length.
+
+Attention sinks contribute learned scores to softmax normalization without occupying KV rows. In a four-layer expert decoder with two global layers and two local layers of width two, 23 consecutive tokens occupy 50 KV rows (46 global and four local).
+
+Gemma 4 can share local and global KV history between layers. `Session::cache_owner(i)` identifies the supplying layer. `cached_rows_for_layer(i)` reports the rows visible to the reader. Use `total_cached_rows()` to count physical rows across all cache buffers once. For example, with a two-position window, one local owner, one global owner and two readers, 16 consecutive tokens occupy 18 rows. Row counts exclude replay inputs and do not measure allocated bytes.
+
+Each session owns its history. A failed prompt append restores the prefix. RWKV layers keep one state row. Mamba, gated delta and KDA buffers keep the latest matrix and up to K−1 raw convolution inputs for a kernel of width K. Falcon-H1 keeps the SSM buffers separate from global attention. A recurrent session reconstructs a truncated prefix on the next append using retained input IDs or embeddings and positions. Rewind time grows with prefix length. Global attention still retains full K/V history. Inline paired LoRA factors on 2D projections have unit scale. External adapter files, scaled RoPE outside the Laguna and Mellum YaRN paths, multimodal positions, multi-token prediction and general production checkpoint parity remain unverified or unsupported. The independent golden logits cover the tiny Llama case. The other forward tests check generated F32 inputs, shapes, cache behavior and online softmax agreement.
 
 The CPU scheduler reuses workers for matrix products. Scheduler::mul_mat expands encoded weights once per call, then computes scalar row products. The tests compare serial and threaded results for 37 storage types and check F32 and Q8_0 greedy generation against 16 reference tokens.
 
@@ -145,7 +163,7 @@ Open a file with `ModelParams { vocab_only: true, ..Default::default() }`. This 
 - `model.hparams()?` returns the typed GGUF fields in the architecture namespace, including unrecognized keys. `model.gguf()?` exposes every namespace. `model.save(writer)?` preserves the original file.
 - `model.arch().layout()` exposes direct metadata and tensor declarations from the supplied source. The key prefix `%s` stands for the GGUF architecture name. Tensor placeholders `{i}` and `{expert}` denote indices.
 - `model.validate_layout()?` checks common fields, expert routing limits, architecture-specific declarations and required weights. The 15 dense and eight BERT-family validators check dimensions. Other architectures use static checks. Conditional weights, alternate representations and dimensions for those architectures still need verification alongside their graphs. Passing this check does not imply that a production checkpoint can run.
-- `model.arch().check_graph()` resolves the same builder as normal loading. 137 architectures have a CPU builder. The remaining 51 recognized variants return `Error::Arch` with the missing graph name. The file loader wraps this in `std::io::Error` for compatibility. `Arch::UNKNOWN` is separate from the 188 names.
+- `model.arch().check_graph()` resolves the same builder as normal loading. 142 architectures have a CPU builder. The remaining 46 recognized variants return `Error::Arch` with the missing graph name. The file loader wraps this in `std::io::Error` for compatibility. `Arch::UNKNOWN` is separate from the 188 names.
 
 The catalog has model-specific declarations for 186 architectures. CLIP is a quantization-only placeholder in the upstream model factory. GPTJ has an enum name and no factory entry in this release. Neither supplies a tensor layout here. KOLIBRI1 shares BIENENELFE1's loader in the supplied release.
 
@@ -189,7 +207,7 @@ Context processes causal rows synchronously. Each output is associated with a se
 
 Sequence editing replays the retained inputs. Copying a range replaces the destination history. Positions must stay nondecreasing. These choices can differ from directly editing native KV cells. Rust snapshots use GGSN v11 or GGSQ v4 followed by an RSR1 marker and a model fingerprint. They store sequence inputs and positions. The cache is reconstructed on load and previous output buffers are cleared. Use these files only with this Rust implementation. They are incompatible with native llama.cpp snapshots.
 
-The sparse and recurrent paths retain per-token history for rewind. The CPU implementation uses F32 internally. DeepSeek support currently requires split latent projections, unscaled RoPE and ungrouped expert routing. The forward tests exercise small generated networks and do not establish parity for arbitrary checkpoints.
+Recurrent paths retain inputs for replay. Sparse attention retains its indexing history. The CPU implementation uses F32 internally. DeepSeek support currently requires split latent projections, unscaled RoPE and ungrouped expert routing. The forward tests exercise small generated networks and do not establish parity for arbitrary checkpoints.
 
 ### Encoders and reranking
 
@@ -198,6 +216,8 @@ For BERT, Jina BERT v2 and v3, Nomic BERT and its MoE variant, ModernBERT, NeoBE
 Run `cargo test --offline -p vexa-llama-rs --test encoders --test layouts --test context` to check encoder isolation, four-layer decoders and the public API.
 
 ## Diffusion generation
+
+RND1 uses bidirectional attention and normalizes selected expert weights after top-k selection. When the output projection is absent, it reuses the token embedding matrix. The default expert width is the feed-forward width divided by the number of active experts.
 
 `Model::diffusion_logits` returns unshifted vocabulary scores for each position in a nonempty sequence. `Model::diffusion_generate` appends masks to a prompt and returns the generated suffix. It recomputes bidirectional hidden states each round and projects only the pending positions in the active block.
 
@@ -214,6 +234,6 @@ fn complete(model: &Model, prompt: &[usize], mask: usize) -> std::io::Result<Vec
 - Choose one to as many steps as output tokens. The combined length must fit the context. The mask ID must be in the vocabulary and absent from the prompt.
 - Guidance zero uses one forward pass. Positive guidance adds a second pass with the prompt masked. A scale of one doubles the difference between conditional and unconditional logits before adding it back to the unconditional logits.
 - Each position proposes its highest-scoring non-mask token. Positions with the highest softmax confidence are filled first. Ties favor earlier positions and lower token IDs.
-- The GGUF boolean `diffusion.shift_logits` selects previous-row predictions. When absent, Dream uses the preceding row and the LLaDA variants use the current row. Row zero always uses itself.
+- The GGUF boolean `diffusion.shift_logits` selects previous-row predictions. When absent, Dream and RND1 use the preceding row and the LLaDA variants use the current row. Row zero always uses itself.
 
 This CPU implementation requires full rotary dimensions and equal embedding and total query widths. Stochastic sampling, automatic EOS stopping and output adapters remain unsupported. Synthetic tests cover scheduling and indexing. Production checkpoint parity remains unverified.

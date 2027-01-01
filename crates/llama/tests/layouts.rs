@@ -15,11 +15,13 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         ("attention.head_count", Value::U32(2)),
         (
             "attention.head_count_kv",
-            Value::U32(if matches!(arch, OLMOE | DEEPSEEK2OCR | MINICPM3 | PLM) {
-                2
-            } else {
-                1
-            }),
+            Value::U32(
+                if matches!(arch, COGVLM | OLMOE | DEEPSEEK2OCR | MINICPM3 | PLM) {
+                    2
+                } else {
+                    1
+                },
+            ),
         ),
         (
             if matches!(
@@ -90,6 +92,9 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         fields.push(("attention.key_length", Value::U32(8)));
         fields.push(("attention.value_length", Value::U32(8)));
     }
+    if extra.iter().any(|(key, _)| *key == "context_length") {
+        fields.retain(|(key, _)| *key != "context_length");
+    }
     fields.extend(extra);
     let keys: Vec<_> = fields
         .iter()
@@ -109,7 +114,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         }
     }
     let mut weights = vec![("token_embd.weight".to_owned(), vec![16, 128])];
-    if arch == LLADA_MOE {
+    if matches!(arch, LLADA_MOE | MOSHI) {
         weights.push(("output.weight".into(), vec![16, 128]));
     }
     if arch == LFM3 {
@@ -234,6 +239,22 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         let mut add = |name: &str, dims: &[u64]| {
             weights.push((format!("blk.{i}.{name}.weight"), dims.to_vec()))
         };
+        if arch == PLAMO3 {
+            for key in ["attn_norm", "ffn_norm"] {
+                add(key, &[16]);
+            }
+            for key in ["attn_q_norm", "attn_k_norm"] {
+                add(key, &[8]);
+            }
+            add("attn_qkv", &[16, 30]);
+            add("attn_output", &[12, 16]);
+            add("ffn_up", &[16, 80]);
+            add("ffn_down", &[40, 16]);
+            for key in ["post_attention_norm", "post_ffw_norm"] {
+                weights.push((format!("blk.{i}.{key}"), vec![16]));
+            }
+            continue;
+        }
         if matches!(arch, RWKV6QWEN2 | ARWKV7 | RWKV6 | RWKV7) {
             let hybrid = matches!(arch, RWKV6QWEN2 | ARWKV7);
             add("attn_norm", &[16]);
@@ -770,6 +791,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             arch,
             GEMMA3
                 | APERTUS
+                | HUNYUAN_VL
                 | HUNYUAN_DENSE
                 | HUNYUAN_MOE
                 | EXAONE4
@@ -793,6 +815,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 | KOLIBRI1
                 | QWEN3MOE
                 | LLADA_MOE
+                | RND1
                 | QWEN3TTS
                 | QWEN3VL
                 | QWEN3VLMOE
@@ -813,12 +836,19 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             add("attn_q_norm", &[8]);
             add("attn_k_norm", &[8]);
         }
+        if arch == COGVLM {
+            add("vis_attn_qkv", &[16, 48]);
+            add("vis_attn_output", &[16, 16]);
+            add("vis_up", &[16, 40]);
+            add("vis_gate", &[16, 40]);
+            add("vis_down", &[40, 16]);
+        }
         if arch == MIMO2 {
             add("attn_qkv", &[16, 30]);
             if i % 2 == 0 {
                 add("attn_sinks", &[2]);
             }
-        } else if arch == DEEPSEEK2OCR {
+        } else if matches!(arch, COGVLM | DEEPSEEK2OCR) {
             add("attn_qkv", &[16, 48])
         } else if matches!(arch, INTERNLM2 | GRANITE_SWITCH | OPENELM) {
             add("attn_qkv", &[16, 32])
@@ -1006,6 +1036,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 | SMALLTHINKER
                 | MELLUM
                 | LLADA_MOE
+                | RND1
                 | MAPLE
                 | BIENENELFE1
                 | KOLIBRI1
@@ -1231,6 +1262,10 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        MOSHI,
+        PLAMO3,
+        COGVLM,
+        HUNYUAN_VL,
         MISTRAL4,
         SPARK2_5,
         ERGO,
@@ -1380,6 +1415,13 @@ fn grouped_query_forward() -> Result<()> {
         } else {
             vec![]
         };
+        if arch == PLAMO3 {
+            extra.extend([
+                ("attention.value_length", Value::U32(6)),
+                ("attention.sliding_window", Value::U32(2)),
+                ("attention.sliding_window_pattern", Value::U32(2)),
+            ]);
+        }
         if arch == SPARK2_5 {
             extra = spark_fields(vec![1, 0, 1, 0], 2, 500.);
         }
@@ -1423,20 +1465,7 @@ fn grouped_query_forward() -> Result<()> {
             ]);
         }
         if arch == GEMMA4 {
-            extra.extend([
-                ("attention.key_length_swa", Value::U32(4)),
-                ("attention.value_length_swa", Value::U32(4)),
-                ("attention.sliding_window", Value::U32(2)),
-                ("attention.shared_kv_layers", Value::U32(2)),
-                (
-                    "attention.sliding_window_pattern",
-                    Value::Array(7, (0..4).map(|i| Value::Bool(i % 2 == 0)).collect()),
-                ),
-                ("embedding_length_per_layer_input", Value::U32(4)),
-                ("expert_count", Value::U32(4)),
-                ("expert_used_count", Value::U32(2)),
-                ("expert_feed_forward_length", Value::U32(20)),
-            ]);
+            extra.extend(gemma4_fields());
         }
         if matches!(
             arch,
@@ -1585,7 +1614,10 @@ fn grouped_query_forward() -> Result<()> {
         if arch == MPT {
             extra.push(("attention.max_alibi_bias", Value::F32(8.)))
         }
-        if matches!(arch, QWEN2VL | PADDLEOCR | QWEN3TTS | QWEN3VL | QWEN3VLMOE) {
+        if matches!(
+            arch,
+            HUNYUAN_VL | QWEN2VL | PADDLEOCR | QWEN3TTS | QWEN3VL | QWEN3VLMOE
+        ) {
             extra.push((
                 "rope.dimension_sections",
                 Value::Array(4, [2, 1, 1, 0].into_iter().map(Value::U32).collect()),
@@ -1624,6 +1656,9 @@ fn grouped_query_forward() -> Result<()> {
                 ("residual_scale", Value::F32(0.75)),
             ]);
         }
+        if arch == MOSHI {
+            extra.push(("attention.sliding_window", Value::U32(2)));
+        }
         if arch == MISTRAL3 {
             extra.push(("realtime_delay_tokens", Value::U32(3)))
         }
@@ -1631,6 +1666,34 @@ fn grouped_query_forward() -> Result<()> {
         let mut data = vec![];
         file.save(&mut data)?;
         let model = Model::load_from_reader(data.as_slice(), Default::default())?;
+        if matches!(
+            arch,
+            COHERE2 | COHERE2MOE | LAGUNA | MELLUM | AFMOE | EXAONE_MOE
+        ) {
+            check_window_schedule(&model, arch)?;
+        }
+        if matches!(
+            arch,
+            RWKV6
+                | RWKV7
+                | RWKV6QWEN2
+                | ARWKV7
+                | MAMBA
+                | MAMBA2
+                | JAMBA
+                | GRANITE_HYBRID
+                | NEMOTRON_H
+                | NEMOTRON_H_MOE
+                | FALCON_H1
+                | QWEN35
+                | QWEN35MOE
+                | QWEN3NEXT
+                | CLOVER_MOE
+                | KIMI_LINEAR
+                | BAILINGMOE3
+        ) {
+            check_recurrent_cache(&model, arch)?;
+        }
         let mut session = model.session(false)?;
         let first = session.extend(&[2, 4, 8])?;
         let second = session.decode(16)?;
@@ -3033,10 +3096,10 @@ fn pangu_projection_bias() -> Result<()> {
 
 #[test]
 fn diffusion_forward() -> Result<()> {
-    for arch in [DREAM, LLADA, LLADA_MOE] {
+    for arch in [DREAM, LLADA, LLADA_MOE, RND1] {
         let build = |width, omit| {
             let mut fields = vec![];
-            if arch == LLADA_MOE {
+            if matches!(arch, LLADA_MOE | RND1) {
                 fields.extend([
                     ("expert_count", Value::U32(4)),
                     ("expert_used_count", Value::U32(2)),
@@ -3062,7 +3125,7 @@ fn diffusion_forward() -> Result<()> {
         for invalid in [&[][..], &[128], &[0; 129]] {
             assert!(m.diffusion_logits(invalid).is_err());
         }
-        if arch == LLADA_MOE {
+        if matches!(arch, LLADA_MOE | RND1) {
             assert_eq!(out, build(20, "-")?.diffusion_logits(&ids)?);
             assert!(build(19, "-").is_err());
             assert!(build(20, "blk.0.attn_q_norm.weight").is_err());
@@ -3102,8 +3165,8 @@ fn iterative_diffusion() -> Result<()> {
     use vexa_llama_rs::DiffusionSchedule::{Blocks, Timesteps};
     let mask = 127;
     let prompt = [1, 3];
-    for arch in [DREAM, LLADA, LLADA_MOE] {
-        let fields = if arch == LLADA_MOE {
+    for arch in [DREAM, LLADA, LLADA_MOE, RND1] {
+        let fields = if matches!(arch, LLADA_MOE | RND1) {
             vec![
                 ("expert_count", Value::U32(4)),
                 ("expert_used_count", Value::U32(2)),
@@ -3129,7 +3192,7 @@ fn iterative_diffusion() -> Result<()> {
         };
         let mut ids = vec![1, 3, mask, mask, mask];
         for i in 2..5 {
-            let row = i - usize::from(arch == DREAM);
+            let row = i - usize::from(matches!(arch, DREAM | RND1));
             ids[i] = top(&model.diffusion_logits(&ids)?[row]);
         }
         assert_eq!(
@@ -3138,7 +3201,7 @@ fn iterative_diffusion() -> Result<()> {
         );
         let a = model.diffusion_logits(&[1, 3, mask])?;
         let b = model.diffusion_logits(&[mask; 3])?;
-        let i = 2 - usize::from(arch == DREAM);
+        let i = 2 - usize::from(matches!(arch, DREAM | RND1));
         let guided: Vec<_> = a[i]
             .iter()
             .zip(&b[i])
@@ -3586,4 +3649,685 @@ fn mistral4_latent_attention() -> Result<()> {
         assert!(run(MISTRAL4, name).is_err());
     }
     Ok(())
+}
+
+#[test]
+fn hunyuan_vl_text_positions() -> Result<()> {
+    let run = |arch, alpha, sections: Vec<u32>, experts, omit| {
+        let mut fields = vec![
+            ("rope.scaling.alpha", Value::F32(alpha)),
+            ("expert_count", Value::U32(experts)),
+            ("expert_used_count", Value::U32(experts)),
+        ];
+        if !sections.is_empty() {
+            fields.push((
+                "rope.dimension_sections",
+                Value::Array(4, sections.into_iter().map(Value::U32).collect()),
+            ));
+        }
+        reload_fixture(arch, 4, fields, omit)?.logits(&[2, 3, 7, 9], false)
+    };
+    let dense = run(HUNYUAN_DENSE, 8., vec![], 0, "-")?;
+    assert_eq!(dense, run(HUNYUAN_VL, 8., vec![2, 1, 1, 0], 1, "-")?);
+    assert_eq!(dense, run(HUNYUAN_VL, 8., vec![], 0, "-")?);
+    let plain = run(HUNYUAN_VL, 0., vec![], 0, "-")?;
+    assert_eq!(plain, run(HUNYUAN_VL, 1., vec![2, 1, 1, 0], 0, "-")?);
+    let fourth = run(HUNYUAN_VL, 1., vec![1; 4], 0, "-")?;
+    assert_ne!(plain, fourth);
+    assert_eq!(fourth, run(HUNYUAN_VL, 1., vec![2, 1, 0, 1], 0, "-")?);
+    assert_ne!(plain, dense);
+    for sections in [vec![1; 3], vec![3; 4]] {
+        assert!(run(HUNYUAN_VL, 1., sections, 0, "-").is_err());
+    }
+    assert!(run(HUNYUAN_VL, 1., vec![], 2, "-").is_err());
+    assert!(run(HUNYUAN_VL, 1., vec![], 0, "blk.1.attn_k_norm.weight").is_err());
+    Ok(())
+}
+
+#[test]
+fn rnd1_normalizes_selected_experts() -> Result<()> {
+    // With uniform routing and identical experts, increasing top-k must
+    // preserve the output. Fix the expert width independently of top-k.
+    let run = |active| {
+        let fields = vec![
+            ("expert_count", Value::U32(4)),
+            ("expert_used_count", Value::U32(active)),
+            ("expert_feed_forward_length", Value::U32(20)),
+        ];
+        let mut bytes = vec![];
+        fixture(RND1, 2, fields, "-")?.save(&mut bytes)?;
+        let mut file = gguf::Model::parse(&bytes)?;
+        let copies: Vec<_> = file
+            .tensors
+            .iter()
+            .map(|t| {
+                if t.name.ends_with("ffn_gate_inp.weight") {
+                    Some(vec![0; t.data.len()])
+                } else if t.name.ends_with("_exps.weight") {
+                    Some(t.data[..t.data.len() / 4].repeat(4))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (tensor, data) in file.tensors.iter_mut().zip(&copies) {
+            if let Some(row) = data {
+                tensor.data = row;
+            }
+        }
+        Model::load_from_reader(file.encode()?.as_slice(), Default::default())?
+            .diffusion_logits(&[1, 3, 7, 9])
+    };
+    let one = run(1)?;
+    assert_eq!(one, run(2)?);
+    assert_eq!(one, run(4)?);
+    assert!(run(0).is_err());
+    assert!(run(5).is_err());
+    Ok(())
+}
+
+#[test]
+fn rnd1_unshifted_override() -> Result<()> {
+    use vexa_llama_rs::DiffusionSchedule::Blocks;
+    let fields = vec![
+        ("expert_count", Value::U32(4)),
+        ("expert_used_count", Value::U32(2)),
+    ];
+    let mut bytes = vec![];
+    fixture(RND1, 2, fields, "-")?.save(&mut bytes)?;
+    let mut file = gguf::Model::parse(&bytes)?;
+    file.metadata
+        .push(("diffusion.shift_logits", Value::Bool(false)));
+    let model = Model::load_from_reader(file.encode()?.as_slice(), Default::default())?;
+    let logits = model.diffusion_logits(&[1, 3, 127])?;
+    let best = logits[2][..127]
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .unwrap()
+        .0;
+    assert_eq!(
+        model.diffusion_generate(&[1, 3], 127, 1, 1, Blocks(1), 0.)?,
+        [best]
+    );
+    Ok(())
+}
+
+#[test]
+fn cogvlm_visual_experts() -> Result<()> {
+    use vexa_llama_rs::{BatchExt, Context, Input};
+    let mut bytes = vec![];
+    fixture(COGVLM, 4, vec![], "-")?.save(&mut bytes)?;
+    let model = Model::load_from_reader(bytes.as_slice(), Default::default())?;
+    let mut file = gguf::Model::parse(&bytes)?;
+    let row = file
+        .tensors
+        .iter()
+        .find(|t| t.name == "token_embd.weight")
+        .unwrap()
+        .data[..64]
+        .chunks_exact(4)
+        .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
+        .collect();
+    let mut ctx = Context::new(&model, Default::default())?;
+    let mut batch = BatchExt::prompt(&[0], 0);
+    batch.rows[0].input = Input::Embedding(row);
+    ctx.process(&batch)?;
+    let visual = ctx.logits(0).unwrap().to_vec();
+    assert_ne!(visual, model.logits(&[0], false)?);
+    let state = ctx.state_get()?;
+    let next = BatchExt::prompt(&[7], 0);
+    ctx.process(&next)?;
+    let expected = ctx.logits(0).unwrap().to_vec();
+    ctx.state_set(&state)?;
+    ctx.process(&next)?;
+    assert_eq!(ctx.logits(0).unwrap(), expected);
+    // Copy all visual projections to the language branch. Identical
+    // input vectors must now produce the visual logits through token 0.
+    for i in 0..4 {
+        for (text, vis) in [
+            ("attn_qkv", "vis_attn_qkv"),
+            ("attn_output", "vis_attn_output"),
+            ("ffn_up", "vis_up"),
+            ("ffn_gate", "vis_gate"),
+            ("ffn_down", "vis_down"),
+        ] {
+            let data = file
+                .tensors
+                .iter()
+                .find(|t| t.name == format!("blk.{i}.{vis}.weight"))
+                .unwrap()
+                .data;
+            file.tensors
+                .iter_mut()
+                .find(|t| t.name == format!("blk.{i}.{text}.weight"))
+                .unwrap()
+                .data = data;
+        }
+    }
+    let mirrored = Model::load_from_reader(file.encode()?.as_slice(), Default::default())?;
+    assert_eq!(visual, mirrored.logits(&[0], false)?);
+    assert!(reload_fixture(COGVLM, 4, vec![], "blk.1.vis_down.weight").is_err());
+    Ok(())
+}
+
+#[test]
+fn plamo3_window_schedule() -> Result<()> {
+    let run = |window, value, mask: Option<Value<'static>>, omit| {
+        let mut fields = vec![
+            ("attention.sliding_window", Value::U32(window)),
+            ("attention.value_length", Value::U32(value)),
+        ];
+        if let Some(mask) = mask {
+            fields.push(("attention.sliding_window_pattern", mask));
+        }
+        reload_fixture(PLAMO3, 8, fields, omit)?.logits(&[2, 3, 7, 9], false)
+    };
+    let mask = |v: Vec<u32>| Some(Value::Array(4, v.into_iter().map(Value::U32).collect()));
+    let a = run(2, 6, None, "-")?;
+    assert_eq!(a, run(2, 6, mask(vec![1, 1, 1, 1, 1, 1, 1, 0]), "-")?);
+    assert_ne!(a, run(2, 6, Some(Value::U32(2)), "-")?);
+    assert_eq!(run(0, 6, None, "-")?, run(2, 6, mask(vec![0; 8]), "-")?);
+    assert!(run(2, 8, None, "-").is_err());
+    assert!(run(2, 6, mask(vec![1; 7]), "-").is_err());
+    assert!(run(2, 6, None, "blk.1.post_ffw_norm").is_err());
+    Ok(())
+}
+
+#[test]
+fn moshi_input_only_tokens() -> Result<()> {
+    use vexa_llama_rs::{BatchExt, Context, Input};
+    let load = |rows: usize, window| {
+        let mut bytes = vec![];
+        fixture(
+            MOSHI,
+            2,
+            vec![("attention.sliding_window", Value::U32(window))],
+            "-",
+        )?
+        .save(&mut bytes)?;
+        let mut file = gguf::Model::parse(&bytes)?;
+        let head = file
+            .tensors
+            .iter_mut()
+            .find(|t| t.name == "output.weight")
+            .unwrap();
+        let mut data = head.data.to_vec();
+        data.resize(rows * 16 * 4, 0);
+        head.dims[1] = rows as u64;
+        head.data = &data;
+        Model::load_from_reader(file.encode()?.as_slice(), Default::default())
+    };
+    let small = load(124, 2)?;
+    let full = load(128, 2)?;
+    let ids = [1, 3, 7, 127];
+    let expected = full.logits(&ids, false)?;
+    for flash in [false, true] {
+        let scores = small.logits(&ids, flash)?;
+        assert_eq!(scores.len(), 128);
+        assert!(
+            scores[..124]
+                .iter()
+                .zip(&expected)
+                .all(|(a, b)| (a - b).abs() < 1e-5)
+        );
+        assert_eq!(scores[124..], [f32::NEG_INFINITY; 4]);
+        assert!(small.greedy(&ids, 6, flash)?.iter().all(|id| *id < 124));
+    }
+    let mut ctx = Context::new(&small, Default::default())?;
+    let mut batch = BatchExt::prompt(&[0], 0);
+    batch.rows[0].input = Input::Embedding(vec![0.25; 16]);
+    ctx.process(&batch)?;
+    assert_eq!(ctx.logits(0).unwrap()[124..], [f32::NEG_INFINITY; 4]);
+    assert!(load(129, 2).is_err());
+    assert!(load(128, 0).is_err());
+    Ok(())
+}
+
+#[test]
+fn moshi_window_per_layer() -> Result<()> {
+    let run = |window, first| {
+        reload_fixture(
+            MOSHI,
+            2,
+            vec![("attention.sliding_window", Value::U32(window))],
+            "-",
+        )?
+        .logits(&[first, 3, 7, 9], false)
+    };
+    // Two width-two layers can propagate information back two positions.
+    assert_eq!(run(2, 1)?, run(2, 2)?);
+    assert_ne!(run(4, 1)?, run(4, 2)?);
+    Ok(())
+}
+
+#[test]
+fn moshi_ring_rewind() -> Result<()> {
+    let model = reload_fixture(
+        MOSHI,
+        2,
+        vec![("attention.sliding_window", Value::U32(3))],
+        "-",
+    )?;
+    let ids: Vec<_> = (0..60).map(|i| (i * 17 + 2) % 128).collect();
+    for flash in [false, true] {
+        let mut s = model.session(flash)?;
+        for (i, &id) in ids.iter().enumerate() {
+            let scores = s.decode(id)?;
+            assert_eq!(s.len(), i + 1);
+            assert_eq!(s.cached_rows(), (i + 1).min(3));
+            if i >= 4 {
+                // Two local layers see at most five consecutive inputs.
+                let short = model.logits(&ids[i - 4..=i], flash)?;
+                assert!(scores.iter().zip(short).all(|(a, b)| (a - b).abs() < 2e-5));
+            }
+        }
+        s.truncate(19);
+        assert_eq!(s.len(), 19);
+        assert_eq!(s.cached_rows(), 0);
+        assert_eq!(s.decode(ids[19])?, model.logits(&ids[..20], flash)?);
+        assert!(s.extend(&[1, 2, 3, 4, 128]).is_err());
+        assert_eq!(s.len(), 20);
+        assert_eq!(s.decode(ids[20])?, model.logits(&ids[..21], flash)?);
+        s.truncate(0);
+        assert!(s.is_empty());
+        assert_eq!(s.decode(1)?, model.logits(&[1], flash)?);
+    }
+    Ok(())
+}
+
+#[test]
+fn moshi_ring_frame_rollback() -> Result<()> {
+    use vexa_llama_rs::{BatchExt, Context, Input};
+    let model = reload_fixture(
+        MOSHI,
+        2,
+        vec![("attention.sliding_window", Value::U32(2))],
+        "-",
+    )?;
+    let mut batch = BatchExt::prompt(&[1, 2, 3, 4, 5], 0);
+    for (row, pos) in batch.rows.iter_mut().zip([0, 5, 5, 5, 6]) {
+        row.position = Some(pos);
+    }
+    batch.rows[3].input = Input::Embedding(vec![0.3; 16]);
+    let run = |rollback: bool| -> Result<Vec<f32>> {
+        let mut c = Context::new(&model, Default::default())?;
+        c.process(&batch)?;
+        if rollback {
+            assert!(c.process(&BatchExt::prompt(&[7, 8, 9, 128], 0)).is_err());
+        }
+        c.process(&BatchExt::prompt(&[10], 0))?;
+        Ok(c.logits(0).unwrap().to_vec())
+    };
+    assert_eq!(run(false)?, run(true)?);
+    Ok(())
+}
+
+#[test]
+fn spark_mixed_cache() -> Result<()> {
+    for mask in [vec![0, 1, 0, 1], vec![1, 0, 1, 0], vec![0; 4]] {
+        let model = reload_fixture(SPARK2_5, 4, spark_fields(mask.clone(), 3, 500.), "-")?;
+        let ids: Vec<_> = (0..35).map(|i| (i * 7 + 1) % 128).collect();
+        for flash in [false, true] {
+            let mut s = model.session(flash)?;
+            for &id in &ids {
+                s.decode(id)?;
+                for (i, &local) in mask.iter().enumerate() {
+                    let expected = if local == 1 { s.len().min(3) } else { s.len() };
+                    assert_eq!(s.cached_rows_for_layer(i), Some(expected));
+                }
+                assert_eq!(s.cached_rows_for_layer(4), None);
+            }
+            s.truncate(11);
+            assert_eq!(
+                s.decode(9)?,
+                model.logits(&[&ids[..11], &[9]].concat(), flash)?
+            );
+            assert!(s.extend(&[4, 5, 6, 128]).is_err());
+            assert_eq!(s.len(), 12);
+            assert_eq!(
+                s.decode(7)?,
+                model.logits(&[&ids[..11], &[9, 7]].concat(), flash)?
+            );
+        }
+    }
+    Ok(())
+}
+
+fn gemma4_fields() -> Vec<(&'static str, Value<'static>)> {
+    vec![
+        ("attention.key_length_swa", Value::U32(4)),
+        ("attention.value_length_swa", Value::U32(4)),
+        ("attention.sliding_window", Value::U32(2)),
+        ("attention.shared_kv_layers", Value::U32(2)),
+        (
+            "attention.sliding_window_pattern",
+            Value::Array(7, (0..4).map(|i| Value::Bool(i % 2 == 0)).collect()),
+        ),
+        ("embedding_length_per_layer_input", Value::U32(4)),
+        ("expert_count", Value::U32(4)),
+        ("expert_used_count", Value::U32(2)),
+        ("expert_feed_forward_length", Value::U32(20)),
+    ]
+}
+
+#[test]
+fn gemma_cache_owners() -> Result<()> {
+    for arch in [GEMMA2, GEMMA3, GEMMA4] {
+        let fields = if arch == GEMMA4 {
+            gemma4_fields()
+        } else {
+            vec![("attention.sliding_window", Value::U32(2))]
+        };
+        let m = reload_fixture(arch, 4, fields, "-")?;
+        for flash in [false, true] {
+            let mut s = m.session(flash)?;
+            for id in 1..=16 {
+                s.decode(id)?;
+                assert_eq!(s.cache_owner(4), None);
+                if arch == GEMMA4 {
+                    assert_eq!(s.total_cached_rows(), id + id.min(2));
+                }
+                for i in 0..4 {
+                    let owner = if arch == GEMMA4 { i % 2 } else { i };
+                    assert_eq!(s.cache_owner(i), Some(owner));
+                    let local = arch == GEMMA3 || i % 2 == 0;
+                    assert_eq!(
+                        s.cached_rows_for_layer(i),
+                        Some(if local { id.min(2) } else { id })
+                    );
+                }
+                if id == 2 {
+                    s.truncate(1);
+                    assert_eq!(s.cached_rows_for_layer(2), Some(1));
+                    s.decode(2)?;
+                }
+            }
+            s.truncate(6);
+            assert_eq!(s.decode(10)?, m.logits(&[1, 2, 3, 4, 5, 6, 10], flash)?);
+            assert!(s.extend(&[8, 9, 128]).is_err());
+            assert_eq!(s.decode(11)?, m.logits(&[1, 2, 3, 4, 5, 6, 10, 11], flash)?);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn windowed_expert_cache() -> Result<()> {
+    for arch in [FLINT, GRANITE_SWA, OPENAI_MOE, MIMO2, STEP35] {
+        let fields = match arch {
+            FLINT => {
+                let mut fields = hybrid_expert_fields();
+                fields.retain(|(k, _)| *k != "expert_weights_norm");
+                fields.extend(flint_fields());
+                fields
+            }
+            GRANITE_SWA => vec![
+                ("logit_scale", Value::F32(1.)),
+                ("attention.sliding_window", Value::U32(2)),
+                (
+                    "attention.sliding_window_pattern",
+                    Value::Array(4, [1, 0, 1, 0].into_iter().map(Value::U32).collect()),
+                ),
+                ("expert_count", Value::U32(4)),
+                ("expert_used_count", Value::U32(2)),
+                ("expert_shared_feed_forward_length", Value::U32(12)),
+            ],
+            OPENAI_MOE => vec![
+                ("attention.sliding_window", Value::U32(2)),
+                ("expert_count", Value::U32(4)),
+                ("expert_used_count", Value::U32(2)),
+                ("expert_feed_forward_length", Value::U32(20)),
+            ],
+            _ => interleaved_fields(arch),
+        };
+        let model = reload_fixture(arch, 4, fields, "-")?;
+        let ids: Vec<_> = (0..23).map(|i| (i * 13 + 1) % 128).collect();
+        let mut reference: Vec<Vec<f32>> = Vec::new();
+        for flash in [false, true] {
+            let mut session = model.session(flash)?;
+            for &id in &ids {
+                let logits = session.decode(id)?;
+                assert!(logits.iter().all(|v| v.is_finite()));
+                if flash {
+                    assert!(
+                        logits
+                            .iter()
+                            .zip(&reference[session.len() - 1])
+                            .all(|(a, b)| (a - b).abs() < 1e-5)
+                    );
+                } else {
+                    reference.push(logits);
+                }
+                let n = session.len();
+                for i in 0..4 {
+                    let rows = if i % 2 == 0 { n.min(2) } else { n };
+                    assert_eq!(
+                        session.cached_rows_for_layer(i),
+                        Some(rows),
+                        "{arch:?} layer {i}"
+                    );
+                }
+                assert_eq!(session.total_cached_rows(), 2 * (n + n.min(2)));
+            }
+            session.truncate(8);
+            assert_eq!(session.decode(ids[8])?, model.logits(&ids[..9], flash)?);
+            assert!(session.extend(&[4, 5, 6, 128]).is_err());
+            assert_eq!(session.len(), 9);
+            assert_eq!(session.decode(ids[9])?, model.logits(&ids[..10], flash)?);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn liquid_cache() -> Result<()> {
+    for arch in [LFM2, LFM2MOE, LFM3] {
+        let mut fields = liquid_fields(arch);
+        if arch == LFM2 {
+            fields.push(("attention.sliding_window", Value::U32(3)));
+        }
+        let m = reload_fixture(arch, 4, fields, "-")?;
+        let ids: Vec<_> = (0..35).map(|i| (i * 17 + 2) % 128).collect();
+        for flash in [false, true] {
+            let mut s = m.session(flash)?;
+            for &id in &ids {
+                s.decode(id)?;
+                let n = s.len();
+                let mut expected = [n.min(2), n, n.min(2), n];
+                if arch == LFM2 {
+                    expected[1] = n.min(3);
+                    expected[3] = n.min(3);
+                }
+                if arch == LFM3 {
+                    expected[1] = n.min(2);
+                }
+                for (i, count) in expected.into_iter().enumerate() {
+                    assert_eq!(
+                        s.cached_rows_for_layer(i),
+                        Some(count),
+                        "{arch:?} layer {i}"
+                    );
+                }
+            }
+            s.truncate(11);
+            assert_eq!(s.decode(ids[11])?, m.logits(&ids[..12], flash)?);
+            assert!(s.extend(&[1, 2, 3, 128]).is_err());
+            assert_eq!(s.decode(ids[12])?, m.logits(&ids[..13], flash)?);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn liquid_cache_position_gaps() -> Result<()> {
+    use vexa_llama_rs::{BatchExt, Context, Input};
+    let model = reload_fixture(LFM3, 4, liquid_fields(LFM3), "-")?;
+    let mut batch = BatchExt::prompt(&[1, 2, 3, 4, 5, 6, 7], 0);
+    for (row, pos) in batch.rows.iter_mut().zip([0, 8, 8, 8, 9, 20, 20]) {
+        row.position = Some(pos);
+    }
+    batch.rows[5].input = Input::Embedding(vec![0.31; 16]);
+    let run = |rollback: bool| -> Result<Vec<f32>> {
+        let mut context = Context::new(&model, Default::default())?;
+        context.process(&batch)?;
+        if rollback {
+            assert!(
+                context
+                    .process(&BatchExt::prompt(&[9, 10, 11, 128], 0))
+                    .is_err()
+            );
+        }
+        context.process(&BatchExt::prompt(&[12], 0))?;
+        Ok(context.logits(0).unwrap().to_vec())
+    };
+    assert_eq!(run(false)?, run(true)?);
+    Ok(())
+}
+
+#[test]
+fn llama4_chunk_cache() -> Result<()> {
+    for window in [None, Some(0), Some(128)] {
+        let mut fields = vec![
+            ("context_length", Value::U32(32768)),
+            ("interleave_moe_layer_step", Value::U32(2)),
+            ("expert_count", Value::U32(4)),
+            ("expert_used_count", Value::U32(2)),
+            ("expert_feed_forward_length", Value::U32(20)),
+        ];
+        if let Some(size) = window {
+            fields.push(("attention.sliding_window", Value::U32(size)));
+        }
+        let model = reload_fixture(LLAMA4, 4, fields, "-")?;
+        for flash in [false, true] {
+            let mut s = model.session(flash)?;
+            let mut scores = vec![];
+            let positions = [0, 128, 8190, 8191, 8192, 8192, 8193, 16383, 16384, 24577];
+            for (i, pos) in positions.into_iter().enumerate() {
+                if i == 4 {
+                    assert!(s.decode_at(128, pos).is_err());
+                    assert_eq!(s.total_cached_rows(), 16);
+                }
+                let out = s.decode_at(i + 1, pos)?;
+                scores.push(out);
+                let local = if window == Some(0) {
+                    i + 1
+                } else {
+                    [1, 2, 3, 4, 1, 2, 3, 4, 1, 1][i]
+                };
+                assert_eq!(s.total_cached_rows(), 3 * local + i + 1);
+                assert_eq!(s.cached_rows_for_layer(3), Some(i + 1));
+            }
+            s.truncate(4);
+            assert!(s.decode_at(5, 8190).is_err());
+            assert!(s.decode_at(5, 32768).is_err());
+            assert_eq!(s.decode(5)?, scores[4]);
+            assert_eq!(s.decode_at(6, 8192)?, scores[5]);
+            assert!(s.extend(&[7, 128]).is_err());
+            assert_eq!(s.decode(7)?, scores[6]);
+        }
+    }
+    Ok(())
+}
+
+fn check_recurrent_cache(model: &Model, arch: Arch) -> Result<()> {
+    let ids: Vec<_> = (0..17).map(|i| (i * 7 + 1) % 128).collect();
+    for flash in [false, true] {
+        let mut s = model.session(flash)?;
+        let mut scores = vec![];
+        for &id in &ids {
+            let out = s.decode(id)?;
+            assert!(out.iter().all(|v| v.is_finite()));
+            scores.push(out);
+        }
+        let n = ids.len();
+        let expected = match arch {
+            RWKV6 | RWKV7 | RWKV6QWEN2 | ARWKV7 => [1; 4],
+            MAMBA | MAMBA2 => [2; 4],
+            FALCON_H1 => [n; 4],
+            NEMOTRON_H | NEMOTRON_H_MOE => [2, n, n, n],
+            QWEN35 | QWEN35MOE | QWEN3NEXT | CLOVER_MOE => [2, 2, 2, n],
+            _ => [2, n, 2, n],
+        };
+        for (i, rows) in expected.iter().enumerate() {
+            assert_eq!(
+                s.cached_rows_for_layer(i),
+                Some(*rows),
+                "{arch:?} layer {i}"
+            );
+        }
+        let parallel = if arch == FALCON_H1 { 8 } else { 0 };
+        assert_eq!(
+            s.total_cached_rows(),
+            expected.iter().sum::<usize>() + parallel
+        );
+        s.truncate(6);
+        assert_eq!(s.decode(ids[6])?, scores[6]);
+        assert!(s.extend(&[4, 5, 128]).is_err());
+        assert_eq!(s.decode(ids[7])?, scores[7]);
+        s.truncate(1);
+        assert_eq!(s.decode(ids[1])?, scores[1]);
+    }
+    Ok(())
+}
+
+fn check_window_schedule(model: &Model, arch: Arch) -> Result<()> {
+    for flash in [false, true] {
+        let mut s = model.session(flash)?;
+        let positions = if arch == SMALLTHINKER {
+            [0, 1, 4095, 4096, 4096, 4097, 8200, 8201, 8202]
+        } else {
+            [0, 1, 2, 3, 3, 4, 8, 9, 10]
+        };
+        let mut outputs = Vec::new();
+        for (i, pos) in positions.into_iter().enumerate() {
+            let logits = s.decode_at(i + 1, pos)?;
+            assert!(logits.iter().all(|v| v.is_finite()));
+            outputs.push(logits);
+            let width = if arch == SMALLTHINKER { 4096 } else { 2 };
+            let local = positions[..=i].iter().filter(|&&p| pos - p < width).count();
+            let global = if matches!(arch, COHERE2MOE | LAGUNA | SMALLTHINKER) {
+                0
+            } else {
+                3
+            };
+            for layer in 0..4 {
+                let expected = if layer == global { i + 1 } else { local };
+                assert_eq!(
+                    s.cached_rows_for_layer(layer),
+                    Some(expected),
+                    "{arch:?} layer {layer} at {pos}"
+                );
+            }
+        }
+        s.truncate(5);
+        assert_eq!(s.decode(6)?, outputs[5]);
+        assert!(s.extend(&[10, 11, 128]).is_err());
+        assert_eq!(s.decode_at(7, positions[6])?, outputs[6]);
+    }
+    Ok(())
+}
+
+#[test]
+fn sparse_positions_in_local_windows() -> Result<()> {
+    check_window_schedule(
+        &reload_fixture(
+            OLMO2,
+            4,
+            vec![("attention.sliding_window", Value::U32(2))],
+            "-",
+        )?,
+        OLMO2,
+    )?;
+    // SmallThinker treats a positive window as enabling a fixed 4096-position span.
+    let fields = vec![
+        ("attention.sliding_window", Value::U32(1)),
+        ("context_length", Value::U32(16384)),
+        ("interleave_moe_layer_step", Value::U32(2)),
+        ("expert_count", Value::U32(4)),
+        ("expert_used_count", Value::U32(2)),
+        ("expert_feed_forward_length", Value::U32(20)),
+        ("expert_gating_func", Value::U32(1)),
+    ];
+    check_window_schedule(&reload_fixture(SMALLTHINKER, 4, fields, "-")?, SMALLTHINKER)
 }

@@ -63,7 +63,10 @@ fn candidate(logits: &[f32], mask: usize) -> Result<(usize, f32)> {
 
 impl CpuGraph {
     fn diffusion_hidden(&self, ids: &[usize]) -> Result<Vec<Vec<f32>>> {
-        if !matches!(self.arch, Arch::DREAM | Arch::LLADA | Arch::LLADA_MOE) {
+        if !matches!(
+            self.arch,
+            Arch::DREAM | Arch::LLADA | Arch::LLADA_MOE | Arch::RND1
+        ) {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "expected a diffusion language model",
@@ -131,7 +134,7 @@ impl Model {
             .map(|(_, v)| v)
         {
             Some(gguf::Value::Bool(b)) => *b,
-            None => self.arch() == Arch::DREAM,
+            None => matches!(self.arch(), Arch::DREAM | Arch::RND1),
             _ => return Err(bad("diffusion.shift_logits")),
         };
         let mut ids = prompt.to_vec();

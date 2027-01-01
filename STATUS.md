@@ -6,7 +6,7 @@ next: Remaining src/models graphs, including Clef and specialized cache paths
 version: 0.0.0 — only change on explicit owner request "bump <version>"
 failing_tests: none
 blocked: none
-updated: 2026-12-31
+updated: 2027-01-01
 
 ## milestone log
 - [x] 10 foundation + gguf
@@ -44,7 +44,7 @@ updated: 2026-12-31
 - Model::session supports token append, transactional prompt append and truncation. Full retained history is expensive. No bounded cache eviction or device backend yet.
 - incremental_reference checks all 2,048 tiny Llama logits in both attention modes against the independent reference within 1e-4. adapter_matches_merged_projection checks an inline rank-one output adapter. Other architectures still need independent parity vectors and production GGUF validation.
 - Gemma, Gemma 2 and Gemma 3 use embedding scaling and gated GELU. gemma_local_mask tests one-layer locality for Gemma 2 and 3. grouped_query_forward checks bounded final logits on both.
-- 51 dispatch entries still return graph not ported. Milestone 60 remains open. See README for supported subsets.
+- 46 dispatch entries still return graph not ported. Milestone 60 remains open. See README for supported subsets.
 
 - Gemma 4 covers per-layer inputs, shared KV and separate expert projections. Phi-2 and GPT-2 use LayerNorm and GELU. Phi-3 uses combined SwiGLU. DeepSeek-V2 and V3.2 use compressed latent attention. The V3.2 fixture selects two history entries with sparse indexing. These paths cover unscaled text models with separate projection tensors.
 - Added Qwen2-MoE, Grok and DBRX, plus Mamba and Mamba 2 selective scans and Jamba mixed attention and state-space layers. The synthetic Jamba test uses dense FFNs.
@@ -53,10 +53,10 @@ updated: 2026-12-31
 
 - RWKV-6 and RWKV-7 use two previous-token shifts per layer and separate recurrent update equations. Four-layer F32 tests cover both.
 - Eight non-causal encoders pass encoder_layouts with generated F32 inputs, bidirectional attention, sequence isolation and a direct classifier head. Context::process selects encode or decode from the loaded architecture. Pooling::Rank selects the first position and applies the encoder classifier.
-- 137 of 188 architecture names have tested CPU paths. This count includes limited configuration subsets. No milestone credit beyond 50 until the entire graph and cache gate passes.
+- 142 of 188 architecture names have tested CPU paths. This count includes limited configuration subsets. No milestone credit beyond 50 until the entire graph and cache gate passes.
 - Deci, Falcon, GPT-NeoX and MPT now run on four-layer fixtures. Falcon uses the original normalized residual as the FFN input. GPT-NeoX supports parallel and sequential residual paths. MPT applies per-head ALiBi slopes.
 - state_files_and_wrong_model exercises full-context and per-sequence files, continuation after restore, type rejection and model fingerprint mismatch.
-- The inventory audit compares 2,342 source paths and matches all 137 CPU builders with 123 decoders, ten encoders, one scoring head and three diffusion models. Run python3 xtask/audit.py ../llama.cpp-1.2.0 to reproduce it.
+- The inventory audit compares 2,342 source paths and matches all 142 CPU builders with 127 decoders, ten encoders, one scoring head and four diffusion models. Run python3 xtask/audit.py ../llama.cpp-1.2.0 to reproduce it.
 - Rechecked the public loader for F32 and Q8_0 in both byte orders. The CPU loader converts 28 big-endian formats. The other nine return an error. Fixed the StarCoder 2 tensor name parser.
 - Added 23 decoder paths listed in README.md and Gemma Embedding. Qwen2-VL covers text only. Gemma Embedding checks that changing a later token changes an earlier embedding. No full-size checkpoint comparison was performed.
 - 101 tests passed in each of dev and release with two test threads. Formatting, strict all-target all-feature Clippy and all four context examples passed.
@@ -197,3 +197,74 @@ updated: 2026-12-31
 - Added Spark per-head gates, local rotary settings and approximate erf GeGLU. Reused the DeepSeek 2 graph for Mistral 4 with split latent projections and unscaled RoPE.
 - Synthetic GGUF tests cover variable head counts, window masks, missing projections, cache replay and matching Mistral 4 and DeepSeek 2 logits. Real checkpoint parity remains open.
 - Passed 158 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 137 CPU paths and 51 pending graphs.
+
+### Hunyuan-VL text decoder
+- Added text-only M-RoPE with a zero fourth coordinate, NTK scaling and post-rotation RMS normalization. Single-expert Hunyuan metadata selects dense layers.
+- Synthetic GGUF tests cover section layouts, dense equivalence, cache replay and invalid metadata. Image support and real checkpoint parity remain open.
+- Passed 159 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 138 CPU paths and 50 pending graphs.
+
+### RND1 diffusion
+- Added full-sequence CPU scoring and iterative generation with normalized top-k expert routing. Predictions default to the preceding row unless GGUF metadata overrides the shift.
+- Synthetic GGUF tests cover tied embeddings, expert width fallback, top-k invariance, bidirectional context and both shift settings. Real checkpoint parity remains open.
+- Passed 161 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 139 CPU paths and 49 pending graphs.
+
+### CogVLM CPU decoder
+- Routed tokens and projected visual embeddings through separate fused attention and SwiGLU projections with shared cache history and fixed-base RoPE.
+- Synthetic GGUF tests compare visual logits with mirrored text weights and check text continuation after state restore. Raw image processing, the vision projector and real checkpoint parity remain open.
+- Passed 162 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 140 CPU paths and 48 pending graphs.
+
+### PLaMo 3 CPU decoder
+- Added fused QKV and SwiGLU projections, unequal key and value widths, post-normalization and optional sliding windows.
+- Synthetic GGUF tests cover default and explicit schedules, disabled windows, cache replay and invalid layouts. Real checkpoint parity remains open.
+- Passed 163 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 141 CPU paths and 47 pending graphs.
+
+### Moshi CPU backbone
+- Added uniform sliding-window attention and negative-infinity padding for input-only vocabulary entries. History remains available for replay.
+- Synthetic GGUF tests cover short and full text heads, greedy generation, projected frame inputs and window reach. Raw audio processing and real checkpoint parity remain open.
+- Passed 165 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 142 CPU paths and 46 pending graphs.
+
+### Moshi sliding KV cache
+- Replaced full Moshi KV history with per-layer rings. Session::cached_rows reports resident rows independently of logical length. Equal positions share the window. Inputs and positions are retained for lazy replay after rewind.
+- Tested 60 tokens with a three-position window, both attention modes, rollback after eviction, repeated positions and projected frames. Total input history still grows with the prefix.
+- Passed 167 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 142 CPU paths and 46 pending graphs.
+
+### Per-layer sliding KV retention
+- Extended eviction to eight additional decoder families with independent local and global layers. Rewind checks all layers, including when the first layer keeps the full prefix. Session::cached_rows_for_layer exposes individual row counts.
+- Compared 210 Spark2.5 output vectors against the prior full-history Rust implementation across two mixed layouts and one global layout in both attention modes. All matched exactly. The regression test checks residency, rewind and failed prompt rollback.
+- Global rows and replay inputs still grow with sequence length. Shared KV and recurrent paths are unchanged.
+- Passed 168 tests in each of dev and release, strict Clippy, formatting, source audit and four offline release tests.
+
+### Gemma sliding windows and shared KV
+- Gemma 2, 3 and 4 now evict local history per owner. Gemma 4 readers reuse the owner's ring and pending entry without appending empty rows. Rewind ignores unused reader buffers.
+- Added Session::cache_owner and Session::total_cached_rows. Tested row counts, early and late rewind, rollback and both attention modes. All 96 output vectors on synthetic fixtures matched the previous Rust implementation exactly. No production checkpoint comparison was performed.
+- Passed 169 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.
+
+### Windowed expert decoder caches
+- Enabled local KV eviction for Flint, Granite SWA, OpenAI MoE, MiMo2 and Step3.5. Global layers retain the prefix. Attention sinks remain independent of KV storage.
+- Compared 230 logit vectors from synthetic models against the previous full-history Rust path. All matched exactly. The regression test compares both attention modes at every step and checks row counts, rewind and rollback after an invalid token.
+- At 23 distinct positions, each four-layer fixture retained 50 of the original 92 KV rows. This count excludes replay inputs and does not measure total memory.
+- Passed 170 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.
+
+### Liquid short-convolution rings
+- LFM2, LFM2-MoE and LFM3 store at most K−1 projected rows per causal convolution and consume wrapped slices in chronological order. Eviction occurs after a successful forward pass. Local attention in mixed LFM2 and LFM3 graphs uses position windows independently.
+- All 210 output vectors from three synthetic models and two attention modes matched the earlier full-history Rust path. Regression coverage includes rewind, invalid prompt rollback, repeated and skipped positions and an embedding input.
+- Replay inputs, positions and global attention still grow with sequence length. Production checkpoints remain unverified.
+- Passed 172 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.
+
+### Llama 4 chunked KV cache
+- Local layers retire the previous aligned 8,192-position block on a successful transition. Global layers retain the prefix. Session::decode_at accepts nondecreasing explicit positions.
+- Compared 60 logit vectors against the previous full-history Rust path on synthetic fixtures with missing, zero and positive window metadata in both attention modes. All matched exactly. Covered sparse and repeated positions, boundary failures, rewind and rollback.
+- Global history and replay inputs still grow. Production checkpoint parity remains unverified.
+- Passed 173 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.
+
+### Recurrent state retention
+- RWKV keeps a single state row per layer. SSM, gated delta and KDA paths retain the newest state matrix and the convolution input tail. Falcon-H1 bounds only its parallel SSM buffers. Truncated sessions replay their inputs on the next append.
+- Compared 578 output vectors from 17 synthetic decoder variants against the previous full-history Rust path. All matched exactly. The grouped forward test checks row counts, multiple rewinds and invalid prompt rollback in both attention modes.
+- Replay inputs, positions and global attention can still grow with the prefix. Production checkpoint parity and total allocation savings remain unmeasured.
+- Passed 173 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.
+
+### Layer-based cache selection
+- Replaced the decoder allowlist with a per-layer decision based on the resolved attention window, chunk mode and short convolution. Sparse indexes, latent attention and recurrent kernels retain their separate paths.
+- Checked Cohere2, Cohere2MoE, Laguna, Mellum, AFMoE, EXAONE MoE, OLMo2 and SmallThinker. All 144 logit vectors on synthetic inputs matched the prior Rust implementation in the before/after comparison. Regression tests exercise both attention modes, repeated positions, gaps, rollback and rewind.
+- Global rows and replay inputs still grow with the prefix. Production checkpoint parity remains unverified.
+- Passed 174 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.

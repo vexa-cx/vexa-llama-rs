@@ -1,16 +1,20 @@
 // mirrors: src/models/lfm-base.cpp::build_lfm_shortconv
 use super::{Entry, Result, Weights, bad};
 
-fn filter(current: &[f32], history: &[Entry], kernel: &[f32], taps: usize) -> Vec<f32> {
+fn filter(current: &[f32], history: (&[Entry], &[Entry]), kernel: &[f32], taps: usize) -> Vec<f32> {
     current
         .iter()
         .zip(kernel.chunks_exact(taps))
         .enumerate()
         .map(|(channel, (&v, w))| {
-            let old = history.len().min(taps - 1);
+            let len = history.0.len() + history.1.len();
+            let old = len.min(taps - 1);
             let mut sum = 0.;
-            for (row, weight) in history[history.len() - old..]
+            for (row, weight) in history
+                .0
                 .iter()
+                .chain(history.1)
+                .skip(len - old)
                 .zip(&w[taps - 1 - old..])
             {
                 sum += row.k[channel] * weight;
@@ -24,7 +28,7 @@ pub(super) fn step(
     w: &Weights,
     p: &str,
     input: &[f32],
-    history: &[Entry],
+    history: (&[Entry], &[Entry]),
     taps: usize,
 ) -> Result<(Vec<f32>, Entry)> {
     let d = input.len();
@@ -54,7 +58,13 @@ fn causal_channel_order() {
         v: vec![],
     };
     let past = [row(100., 100.), row(2., 3.), row(5., 7.)];
-    assert_eq!(filter(&[11., 13.], &[], &kernel, 3), [33., 65.]);
-    assert_eq!(filter(&[11., 13.], &past[2..], &kernel, 3), [43., 93.]);
-    assert_eq!(filter(&[11., 13.], &past, &kernel, 3), [45., 90.]);
+    assert_eq!(filter(&[11., 13.], (&[], &[]), &kernel, 3), [33., 65.]);
+    assert_eq!(
+        filter(&[11., 13.], (&past[2..], &[]), &kernel, 3),
+        [43., 93.]
+    );
+    assert_eq!(
+        filter(&[11., 13.], past.split_at(2), &kernel, 3),
+        [45., 90.]
+    );
 }
