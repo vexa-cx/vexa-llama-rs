@@ -1668,6 +1668,12 @@ fn grouped_query_forward() -> Result<()> {
         let model = Model::load_from_reader(data.as_slice(), Default::default())?;
         if matches!(
             arch,
+            COHERE2 | COHERE2MOE | LAGUNA | MELLUM | AFMOE | EXAONE_MOE
+        ) {
+            check_window_schedule(&model, arch)?;
+        }
+        if matches!(
+            arch,
             RWKV6
                 | RWKV7
                 | RWKV6QWEN2
@@ -4263,4 +4269,65 @@ fn check_recurrent_cache(model: &Model, arch: Arch) -> Result<()> {
         assert_eq!(s.decode(ids[1])?, scores[1]);
     }
     Ok(())
+}
+
+fn check_window_schedule(model: &Model, arch: Arch) -> Result<()> {
+    for flash in [false, true] {
+        let mut s = model.session(flash)?;
+        let positions = if arch == SMALLTHINKER {
+            [0, 1, 4095, 4096, 4096, 4097, 8200, 8201, 8202]
+        } else {
+            [0, 1, 2, 3, 3, 4, 8, 9, 10]
+        };
+        let mut outputs = Vec::new();
+        for (i, pos) in positions.into_iter().enumerate() {
+            let logits = s.decode_at(i + 1, pos)?;
+            assert!(logits.iter().all(|v| v.is_finite()));
+            outputs.push(logits);
+            let width = if arch == SMALLTHINKER { 4096 } else { 2 };
+            let local = positions[..=i].iter().filter(|&&p| pos - p < width).count();
+            let global = if matches!(arch, COHERE2MOE | LAGUNA | SMALLTHINKER) {
+                0
+            } else {
+                3
+            };
+            for layer in 0..4 {
+                let expected = if layer == global { i + 1 } else { local };
+                assert_eq!(
+                    s.cached_rows_for_layer(layer),
+                    Some(expected),
+                    "{arch:?} layer {layer} at {pos}"
+                );
+            }
+        }
+        s.truncate(5);
+        assert_eq!(s.decode(6)?, outputs[5]);
+        assert!(s.extend(&[10, 11, 128]).is_err());
+        assert_eq!(s.decode_at(7, positions[6])?, outputs[6]);
+    }
+    Ok(())
+}
+
+#[test]
+fn sparse_positions_in_local_windows() -> Result<()> {
+    check_window_schedule(
+        &reload_fixture(
+            OLMO2,
+            4,
+            vec![("attention.sliding_window", Value::U32(2))],
+            "-",
+        )?,
+        OLMO2,
+    )?;
+    // SmallThinker treats a positive window as enabling a fixed 4096-position span.
+    let fields = vec![
+        ("attention.sliding_window", Value::U32(1)),
+        ("context_length", Value::U32(16384)),
+        ("interleave_moe_layer_step", Value::U32(2)),
+        ("expert_count", Value::U32(4)),
+        ("expert_used_count", Value::U32(2)),
+        ("expert_feed_forward_length", Value::U32(20)),
+        ("expert_gating_func", Value::U32(1)),
+    ];
+    check_window_schedule(&reload_fixture(SMALLTHINKER, 4, fields, "-")?, SMALLTHINKER)
 }

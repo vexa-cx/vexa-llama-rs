@@ -56,6 +56,7 @@ fn rms(x: &mut [f32], eps: f32, w: &[f32]) {
     }
 }
 struct Layer {
+    ring: bool,
     normalize_after: bool,
     yarn: Option<Yarn>,
     value_width: usize,
@@ -1832,7 +1833,19 @@ impl CpuGraph {
             } else {
                 (width, 1.)
             };
+            // Sparse indexes, latent attention and recurrent kernels consume
+            // their own history layouts. Ordinary local layers read a ring.
+            let ring = taps > 0
+                || chunk
+                || (window > 0
+                    && msa.is_none()
+                    && mla.is_none()
+                    && !rwkv
+                    && ssm.is_none()
+                    && delta.is_none()
+                    && kda.is_none());
             layers.push(Layer {
+                ring,
                 normalize_after: normalize_loops && i + 1 == count && slot + 1 < slots,
                 yarn: yarn.filter(|_| window == 0),
                 value_width,
@@ -1865,28 +1878,7 @@ impl CpuGraph {
                 base,
             });
         }
-        // Each KV owner evicts rows according to its own window.
-        let bounded = layers.iter().any(|l| l.taps > 0 || l.chunk)
-            || matches!(
-                arch,
-                Arch::MOSHI
-                    | Arch::FLINT
-                    | Arch::GRANITE_SWA
-                    | Arch::OPENAI_MOE
-                    | Arch::MIMO2
-                    | Arch::STEP35
-                    | Arch::GEMMA2
-                    | Arch::GEMMA3
-                    | Arch::GEMMA4
-                    | Arch::PLAMO3
-                    | Arch::SPARK2_5
-                    | Arch::DOMYN_EDGE
-                    | Arch::MAPLE
-                    | Arch::BIENENELFE1
-                    | Arch::KOLIBRI1
-                    | Arch::MAION_CODER
-                    | Arch::ERGO
-            ) && layers.iter().any(|l| l.window > 0);
+        let bounded = layers.iter().any(|l| l.ring);
         // A recurrent buffer needs one current state and the last K-1
         // convolution inputs. Falcon-H1 keeps its SSM buffers after all KV layers.
         let mut recurrent_limits = Vec::new();
@@ -2437,7 +2429,7 @@ impl CpuGraph {
                 *v *= temp
             }
         }
-        let cache = if l.window > 0 && !self.bounded {
+        let cache = if l.window > 0 && !l.ring {
             &cache[positions.partition_point(|&v| v < (pos + 1).saturating_sub(l.window))..]
         } else {
             cache
@@ -3071,7 +3063,7 @@ impl Session<'_> {
         // A local layer holds a suffix of the logical positions. Equal
         // positions must stay together, even across a ring wrap.
         let expired = |i: usize, resident: usize| {
-            if !g.bounded {
+            if !g.bounded || !g.layers[i].ring {
                 return 0;
             }
             let layer = &g.layers[i];
@@ -3094,7 +3086,7 @@ impl Session<'_> {
         for (i, l) in g.layers.iter().enumerate() {
             let owner = l.source.unwrap_or(i);
             let history = &mut self.cache[owner];
-            let (cache, wrapped): (&[Entry], &[Entry]) = if g.bounded {
+            let (cache, wrapped): (&[Entry], &[Entry]) = if g.layers[owner].ring {
                 let evict = expired(owner, history.len());
                 let (a, b) = history.as_slices();
                 (

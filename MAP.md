@@ -2163,7 +2163,7 @@
 | `src/models/nomic-bert-moe.cpp` | `llama` | partial — encoder_layouts (bidirectional forward and rank) |
 | `src/models/nomic-bert.cpp` | `llama` | partial — encoder_layouts (bidirectional forward and rank) |
 | `src/models/olmo.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
-| `src/models/olmo2.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
+| `src/models/olmo2.cpp` | `llama` | partial — dense_variants, grouped_query_forward, sparse_positions_in_local_windows |
 | `src/models/olmoe.cpp` | `llama` | partial — grouped_query_forward, expert_mass |
 | `src/models/openai-moe.cpp` | `llama` | partial — grouped_query_forward, openai_selected_experts, windowed_expert_cache |
 | `src/models/openelm.cpp` | `llama` | partial — grouped_query_forward |
@@ -2202,7 +2202,7 @@
 | `src/models/rwkv7.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/seed-oss.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/sensenova-u1.cpp` | `llama` | todo |
-| `src/models/smallthinker.cpp` | `llama` | partial — grouped_query_forward |
+| `src/models/smallthinker.cpp` | `llama` | partial — grouped_query_forward, sparse_positions_in_local_windows |
 | `src/models/smollm3.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
 | `src/models/spark2-5.cpp` | `llama` | partial — grouped_query_forward, spark_head_gates, spark_mixed_cache |
 | `src/models/stablelm.cpp` | `llama` | partial — grouped_query_forward |

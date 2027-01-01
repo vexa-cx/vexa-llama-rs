@@ -262,3 +262,9 @@ updated: 2027-01-01
 - Compared 578 output vectors from 17 synthetic decoder variants against the previous full-history Rust path. All matched exactly. The grouped forward test checks row counts, multiple rewinds and invalid prompt rollback in both attention modes.
 - Replay inputs, positions and global attention can still grow with the prefix. Production checkpoint parity and total allocation savings remain unmeasured.
 - Passed 173 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.
+
+### Layer-based cache selection
+- Replaced the decoder allowlist with a per-layer decision based on the resolved attention window, chunk mode and short convolution. Sparse indexes, latent attention and recurrent kernels retain their separate paths.
+- Checked Cohere2, Cohere2MoE, Laguna, Mellum, AFMoE, EXAONE MoE, OLMo2 and SmallThinker. All 144 logit vectors on synthetic inputs matched the prior Rust implementation in the before/after comparison. Regression tests exercise both attention modes, repeated positions, gaps, rollback and rewind.
+- Global rows and replay inputs still grow with the prefix. Production checkpoint parity remains unverified.
+- Passed 174 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.
