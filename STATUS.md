@@ -250,3 +250,9 @@ updated: 2027-01-01
 - All 210 output vectors from three synthetic models and two attention modes matched the earlier full-history Rust path. Regression coverage includes rewind, invalid prompt rollback, repeated and skipped positions and an embedding input.
 - Replay inputs, positions and global attention still grow with sequence length. Production checkpoints remain unverified.
 - Passed 172 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.
+
+### Llama 4 chunked KV cache
+- Local layers retire the previous aligned 8,192-position block on a successful transition. Global layers retain the prefix. Session::decode_at accepts nondecreasing explicit positions.
+- Compared 60 logit vectors against the previous full-history Rust path on synthetic fixtures with missing, zero and positive window metadata in both attention modes. All matched exactly. Covered sparse and repeated positions, boundary failures, rewind and rollback.
+- Global history and replay inputs still grow. Production checkpoint parity remains unverified.
+- Passed 173 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.

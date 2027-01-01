@@ -2130,7 +2130,7 @@
 | `src/models/llada.cpp` | `llama` | partial — diffusion_forward |
 | `src/models/llama-embed.cpp` | `llama` | partial — dense_variants |
 | `src/models/llama.cpp` | `llama` | partial — single_llama_layer, dense_rope, dense_layers, dense_missing, golden_generation, quantized_generation, incremental_reference, grouped_query_forward |
-| `src/models/llama4.cpp` | `llama` | partial — grouped_query_forward |
+| `src/models/llama4.cpp` | `llama` | partial — grouped_query_forward, llama4_chunk_cache |
 | `src/models/maincoder.cpp` | `llama` | partial — maincoder_rotary_norm, grouped_query_forward |
 | `src/models/maion-coder.cpp` | `llama` | partial — grouped_query_forward, maion_latent_routing |
 | `src/models/mamba-base.cpp` | `llama` | partial — grouped_query_forward |

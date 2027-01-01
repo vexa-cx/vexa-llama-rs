@@ -118,6 +118,10 @@ session.truncate(2);
 let alternate = session.decode(44)?;
 ```
 
+Use `Session::decode_at(token, position)` for explicit zero-based positions. Positions may repeat or skip forward. The next `decode(token)` advances from the last position. Both the token count and positions are subject to the model context limit.
+
+Llama 4 local layers retain the current aligned block of 8,192 positions. When a token at position 8,192 follows position 8,191, each local layer starts a fresh block after the token succeeds. Global layers keep both tokens. Setting `attention.sliding_window` to zero disables chunking. Repeated positions can increase the number of rows per block.
+
 `Session::len()` counts the logical prefix. `Session::cached_rows()` reports resident rows in the first layer. Use `Session::cached_rows_for_layer(i)` for a zero-based layer index. It returns `None` outside the model. LFM2 and LFM3 with short convolutions, Flint, Granite SWA, OpenAI MoE, MiMo2, Step3.5, Gemma 2, 3 and 4, Moshi, PLaMo3, Spark2.5, Domyn Edge, Maple, Bienenelfe1, Kolibri1, Maion Coder and Ergo evict local K/V rows by position. With one token per position each local layer retains at most its window size. Repeated positions may retain more rows. Global layers retain the full prefix. Input IDs, projected embeddings and positions remain in memory for rewind. After truncation of an evicted prefix the cache is empty until the next append replays the retained inputs. Replay time grows with prefix length.
 
 Attention sinks contribute learned scores to softmax normalization without occupying KV rows. In a four-layer expert decoder with two global layers and two local layers of width two, 23 consecutive tokens occupy 50 KV rows (46 global and four local).

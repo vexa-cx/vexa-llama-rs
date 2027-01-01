@@ -92,6 +92,9 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         fields.push(("attention.key_length", Value::U32(8)));
         fields.push(("attention.value_length", Value::U32(8)));
     }
+    if extra.iter().any(|(key, _)| *key == "context_length") {
+        fields.retain(|(key, _)| *key != "context_length");
+    }
     fields.extend(extra);
     let keys: Vec<_> = fields
         .iter()
@@ -4151,5 +4154,50 @@ fn liquid_cache_position_gaps() -> Result<()> {
         Ok(context.logits(0).unwrap().to_vec())
     };
     assert_eq!(run(false)?, run(true)?);
+    Ok(())
+}
+
+#[test]
+fn llama4_chunk_cache() -> Result<()> {
+    for window in [None, Some(0), Some(128)] {
+        let mut fields = vec![
+            ("context_length", Value::U32(32768)),
+            ("interleave_moe_layer_step", Value::U32(2)),
+            ("expert_count", Value::U32(4)),
+            ("expert_used_count", Value::U32(2)),
+            ("expert_feed_forward_length", Value::U32(20)),
+        ];
+        if let Some(size) = window {
+            fields.push(("attention.sliding_window", Value::U32(size)));
+        }
+        let model = reload_fixture(LLAMA4, 4, fields, "-")?;
+        for flash in [false, true] {
+            let mut s = model.session(flash)?;
+            let mut scores = vec![];
+            let positions = [0, 128, 8190, 8191, 8192, 8192, 8193, 16383, 16384, 24577];
+            for (i, pos) in positions.into_iter().enumerate() {
+                if i == 4 {
+                    assert!(s.decode_at(128, pos).is_err());
+                    assert_eq!(s.total_cached_rows(), 16);
+                }
+                let out = s.decode_at(i + 1, pos)?;
+                scores.push(out);
+                let local = if window == Some(0) {
+                    i + 1
+                } else {
+                    [1, 2, 3, 4, 1, 2, 3, 4, 1, 1][i]
+                };
+                assert_eq!(s.total_cached_rows(), 3 * local + i + 1);
+                assert_eq!(s.cached_rows_for_layer(3), Some(i + 1));
+            }
+            s.truncate(4);
+            assert!(s.decode_at(5, 8190).is_err());
+            assert!(s.decode_at(5, 32768).is_err());
+            assert_eq!(s.decode(5)?, scores[4]);
+            assert_eq!(s.decode_at(6, 8192)?, scores[5]);
+            assert!(s.extend(&[7, 128]).is_err());
+            assert_eq!(s.decode(7)?, scores[6]);
+        }
+    }
     Ok(())
 }

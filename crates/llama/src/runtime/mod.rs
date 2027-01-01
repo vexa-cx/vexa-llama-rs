@@ -20,6 +20,9 @@ use std::io::{Error, ErrorKind, Result};
 pub use weights::{LoraFactor, lora_target};
 use weights::{Weights, dot};
 
+// mirrors: src/models/llama4.cpp::load_arch_hparams
+const LLAMA4_CHUNK: usize = 8192;
+
 // mirrors: src/llama-model.cpp maps both names to the same graph.
 fn bienenelfe(arch: Arch) -> bool {
     matches!(arch, Arch::BIENENELFE1 | Arch::KOLIBRI1)
@@ -1244,7 +1247,7 @@ impl CpuGraph {
                 && used > 0
                 && step != 0
                 && (i + 1) % step == 0;
-            let swa = llama4 && int("attention.sliding_window", 0, 8192)? != 0;
+            let swa = llama4 && int("attention.sliding_window", 0, LLAMA4_CHUNK)? != 0;
             let pattern = "attention.sliding_window_pattern";
             // mirrors: src/models/openai-moe.cpp, alternating local and full attention
             let period = int(
@@ -1862,7 +1865,7 @@ impl CpuGraph {
             });
         }
         // Each KV owner evicts rows according to its own window.
-        let bounded = layers.iter().any(|l| l.taps > 0)
+        let bounded = layers.iter().any(|l| l.taps > 0 || l.chunk)
             || matches!(
                 arch,
                 Arch::MOSHI
@@ -2398,7 +2401,7 @@ impl CpuGraph {
                 }
             }
         } else if self.arch == Arch::LLAMA4 {
-            let scale = 1. + 0.1 * (1. + ((pos + 1) / 8192) as f32).ln();
+            let scale = 1. + 0.1 * (1. + ((pos + 1) / LLAMA4_CHUNK) as f32).ln();
             for v in &mut q {
                 *v *= scale
             }
@@ -2409,9 +2412,7 @@ impl CpuGraph {
                 *v *= temp
             }
         }
-        let cache = if l.chunk {
-            &cache[positions.partition_point(|&v| v < pos / 8192 * 8192)..]
-        } else if l.window > 0 && !self.bounded {
+        let cache = if l.window > 0 && !self.bounded {
             &cache[positions.partition_point(|&v| v < (pos + 1).saturating_sub(l.window))..]
         } else {
             cache
@@ -2940,6 +2941,11 @@ impl Session<'_> {
     /// Append a token and return next-token logits.
     pub fn decode(&mut self, id: usize) -> Result<Vec<f32>> {
         let pos = self.positions.last().map_or(0, |p| p + 1);
+        self.decode_at(id, pos)
+    }
+    /// Append a token at an explicit zero-based position. Positions may repeat
+    /// or skip ahead but must stay below the context limit and never decrease.
+    pub fn decode_at(&mut self, id: usize, pos: usize) -> Result<Vec<f32>> {
         Ok(self.step(Some(id), &[], pos)?.0)
     }
     pub(crate) fn step(
@@ -3036,10 +3042,23 @@ impl Session<'_> {
         // A local layer holds a suffix of the logical positions. Equal
         // positions must stay together, even across a ring wrap.
         let expired = |i: usize, resident: usize| {
-            if !g.bounded || g.layers[i].taps != 0 || g.layers[i].window == 0 {
+            if !g.bounded {
                 return 0;
             }
-            let floor = (pos + 1).saturating_sub(g.layers[i].window);
+            let layer = &g.layers[i];
+            if layer.chunk {
+                // All resident rows belong to the previous token's block.
+                let start = pos / LLAMA4_CHUNK * LLAMA4_CHUNK;
+                return if self.positions.last().is_some_and(|&last| last < start) {
+                    resident
+                } else {
+                    0
+                };
+            }
+            if layer.taps != 0 || layer.window == 0 {
+                return 0;
+            }
+            let floor = (pos + 1).saturating_sub(layer.window);
             self.positions[self.positions.len() - resident..].partition_point(|p| *p < floor)
         };
         let vision = g.arch == Arch::COGVLM && token.is_none();
