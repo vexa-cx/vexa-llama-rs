@@ -222,3 +222,8 @@ updated: 2027-01-01
 - Added uniform sliding-window attention and negative-infinity padding for input-only vocabulary entries. History remains available for replay.
 - Synthetic GGUF tests cover short and full text heads, greedy generation, projected frame inputs and window reach. Raw audio processing and real checkpoint parity remain open.
 - Passed 165 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 142 CPU paths and 46 pending graphs.
+
+### Moshi sliding KV cache
+- Replaced full Moshi KV history with per-layer rings. Session::cached_rows reports resident rows independently of logical length. Equal positions share the window. Inputs and positions are retained for lazy replay after rewind.
+- Tested 60 tokens with a three-position window, both attention modes, rollback after eviction, repeated positions and projected frames. Total input history still grows with the prefix.
+- Passed 167 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 142 CPU paths and 46 pending graphs.

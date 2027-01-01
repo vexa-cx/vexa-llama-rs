@@ -72,7 +72,7 @@ Cohere2MoE supports parallel attention and FFN branches with split or fused rout
 
 Dream, LLaDA, LLaDA-MoE and RND1 support [bidirectional scoring and iterative generation](#diffusion-generation).
 
-Moshi accepts token IDs or precomputed frame embeddings at model width. All layers use the same positive sliding window. If the output head is shorter than the input vocabulary, the remaining scores are negative infinity. Those IDs remain valid inputs. The CPU implementation retains history for replay. It does not implement a bounded ring buffer, raw audio processing or audio code generation.
+Moshi accepts token IDs or precomputed frame embeddings at model width. All layers use the same positive sliding window. If the output head is shorter than the input vocabulary, the remaining scores are negative infinity. Those IDs remain valid inputs. Each layer keeps a ring of K/V rows within the active position window. Equal positions can occupy multiple rows. Raw audio processing and audio code generation remain unavailable.
 
 PLaMo 3 uses fused QKV and SwiGLU projections, per-head query and key normalization and separate post-attention and post-FFN RMS gains. Key and value widths can differ. With a positive sliding window the default pattern uses full attention every eighth layer. A scalar period or a layer mask can override this pattern. Without a sliding window every layer uses full attention.
 
@@ -118,7 +118,9 @@ session.truncate(2);
 let alternate = session.decode(44)?;
 ```
 
-Each session owns its history. A failed prompt append restores the prefix. Full K/V history and per-token Qwen3.5 and Qwen3-Next recurrent snapshots trade memory for exact rewind. Inline paired LoRA factors on 2D projections have unit scale. External adapter files, scaled RoPE outside the Laguna and Mellum YaRN paths, multimodal positions, multi-token prediction and general production checkpoint parity remain unverified or unsupported. The independent golden logits cover the tiny Llama case. The other forward tests check generated F32 inputs, shapes, cache behavior and online softmax agreement.
+`Session::len()` counts the logical prefix. `Session::cached_rows()` reports resident rows in the first layer. For Moshi with one token per position this stays at or below the window size. Input IDs, projected embeddings and positions remain in memory for rewind. After truncation of an evicted prefix the cache is empty until the next append replays the retained inputs. Replay time grows with prefix length.
+
+Each session owns its history. A failed prompt append restores the prefix. Outside Moshi, full K/V history and per-token Qwen3.5 and Qwen3-Next recurrent snapshots trade memory for exact rewind. Inline paired LoRA factors on 2D projections have unit scale. External adapter files, scaled RoPE outside the Laguna and Mellum YaRN paths, multimodal positions, multi-token prediction and general production checkpoint parity remain unverified or unsupported. The independent golden logits cover the tiny Llama case. The other forward tests check generated F32 inputs, shapes, cache behavior and online softmax agreement.
 
 The CPU scheduler reuses workers for matrix products. Scheduler::mul_mat expands encoded weights once per call, then computes scalar row products. The tests compare serial and threaded results for 37 storage types and check F32 and Q8_0 greedy generation against 16 reference tokens.
 

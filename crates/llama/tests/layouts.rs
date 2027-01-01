@@ -3882,3 +3882,65 @@ fn moshi_window_per_layer() -> Result<()> {
     assert_ne!(run(4, 1)?, run(4, 2)?);
     Ok(())
 }
+
+#[test]
+fn moshi_ring_rewind() -> Result<()> {
+    let model = reload_fixture(
+        MOSHI,
+        2,
+        vec![("attention.sliding_window", Value::U32(3))],
+        "-",
+    )?;
+    let ids: Vec<_> = (0..60).map(|i| (i * 17 + 2) % 128).collect();
+    for flash in [false, true] {
+        let mut s = model.session(flash)?;
+        for (i, &id) in ids.iter().enumerate() {
+            let scores = s.decode(id)?;
+            assert_eq!(s.len(), i + 1);
+            assert_eq!(s.cached_rows(), (i + 1).min(3));
+            if i >= 4 {
+                // Two local layers see at most five consecutive inputs.
+                let short = model.logits(&ids[i - 4..=i], flash)?;
+                assert!(scores.iter().zip(short).all(|(a, b)| (a - b).abs() < 2e-5));
+            }
+        }
+        s.truncate(19);
+        assert_eq!(s.len(), 19);
+        assert_eq!(s.cached_rows(), 0);
+        assert_eq!(s.decode(ids[19])?, model.logits(&ids[..20], flash)?);
+        assert!(s.extend(&[1, 2, 3, 4, 128]).is_err());
+        assert_eq!(s.len(), 20);
+        assert_eq!(s.decode(ids[20])?, model.logits(&ids[..21], flash)?);
+        s.truncate(0);
+        assert!(s.is_empty());
+        assert_eq!(s.decode(1)?, model.logits(&[1], flash)?);
+    }
+    Ok(())
+}
+
+#[test]
+fn moshi_ring_frame_rollback() -> Result<()> {
+    use vexa_llama_rs::{BatchExt, Context, Input};
+    let model = reload_fixture(
+        MOSHI,
+        2,
+        vec![("attention.sliding_window", Value::U32(2))],
+        "-",
+    )?;
+    let mut batch = BatchExt::prompt(&[1, 2, 3, 4, 5], 0);
+    for (row, pos) in batch.rows.iter_mut().zip([0, 5, 5, 5, 6]) {
+        row.position = Some(pos);
+    }
+    batch.rows[3].input = Input::Embedding(vec![0.3; 16]);
+    let run = |rollback: bool| -> Result<Vec<f32>> {
+        let mut c = Context::new(&model, Default::default())?;
+        c.process(&batch)?;
+        if rollback {
+            assert!(c.process(&BatchExt::prompt(&[7, 8, 9, 128], 0)).is_err());
+        }
+        c.process(&BatchExt::prompt(&[10], 0))?;
+        Ok(c.logits(0).unwrap().to_vec())
+    };
+    assert_eq!(run(false)?, run(true)?);
+    Ok(())
+}

@@ -15,6 +15,7 @@ mod switch;
 mod weights;
 use crate::Arch;
 use gguf::Value;
+use std::collections::VecDeque;
 use std::io::{Error, ErrorKind, Result};
 pub use weights::{LoraFactor, lora_target};
 use weights::{Weights, dot};
@@ -132,7 +133,8 @@ pub struct Session<'a> {
     g: &'a CpuGraph,
     routes: Vec<(usize, u64)>,
     positions: Vec<usize>,
-    cache: Vec<Vec<Entry>>,
+    cache: Vec<VecDeque<Entry>>,
+    moshi_inputs: Vec<crate::Input>,
     flash: bool,
 }
 
@@ -1920,10 +1922,11 @@ impl CpuGraph {
         Session {
             routes: vec![],
             positions: vec![],
+            moshi_inputs: vec![],
             g: self,
             flash,
             cache: (0..self.layers.len() * if self.arch == Arch::FALCON_H1 { 2 } else { 1 })
-                .map(|_| vec![])
+                .map(|_| VecDeque::new())
                 .collect(),
         }
     }
@@ -2187,7 +2190,7 @@ impl CpuGraph {
         &self,
         layer: (&Layer, bool),
         x: &[f32],
-        cache: &[Entry],
+        (cache, wrapped): (&[Entry], &[Entry]),
         timeline: (&[usize], usize, Option<usize>),
         shared: Option<&Entry>,
         flash: bool,
@@ -2384,7 +2387,7 @@ impl CpuGraph {
         }
         let cache = if l.chunk {
             &cache[positions.partition_point(|&v| v < pos / 8192 * 8192)..]
-        } else if l.window > 0 {
+        } else if l.window > 0 && self.arch != Arch::MOSHI {
             &cache[positions.partition_point(|&v| v < (pos + 1).saturating_sub(l.window))..]
         } else {
             cache
@@ -2436,6 +2439,7 @@ impl CpuGraph {
             };
             let rows = cache
                 .iter()
+                .chain(wrapped)
                 .chain(std::iter::once(shared.unwrap_or(&entry)))
                 .enumerate()
                 .filter(|(index, _)| {
@@ -2446,7 +2450,7 @@ impl CpuGraph {
                 .map(|(index, e)| {
                     let distance = pos
                         - positions
-                            .get(positions.len() - cache.len() + index)
+                            .get(positions.len() - cache.len() - wrapped.len() + index)
                             .copied()
                             .unwrap_or(pos);
                     (
@@ -2849,20 +2853,30 @@ impl CpuGraph {
     }
 }
 impl Session<'_> {
-    /// Number of tokens in the cache.
+    /// Logical sequence length, including positions evicted from sliding attention.
     pub fn len(&self) -> usize {
-        self.cache[0].len()
+        self.positions.len()
     }
     /// Whether the sequence is empty.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    /// Discard tokens following a prefix.
+    /// Number of resident history rows in the first layer.
+    pub fn cached_rows(&self) -> usize {
+        self.cache[0].len()
+    }
+
+    /// Discard tokens following a prefix. Moshi replays evicted rows on the next append.
     pub fn truncate(&mut self, n: usize) {
+        if n >= self.len() {
+            return;
+        }
+        let rebuild = self.g.arch == Arch::MOSHI && self.cached_rows() < self.len();
+        self.moshi_inputs.truncate(n);
         self.positions.truncate(n);
         self.routes.truncate(n);
         for layer in &mut self.cache {
-            layer.truncate(n)
+            layer.truncate(if rebuild { 0 } else { n })
         }
     }
     /// Append a nonempty prompt, rolling back on failure.
@@ -2894,6 +2908,17 @@ impl Session<'_> {
                 ErrorKind::Unsupported,
                 "use Model::decision_scores",
             ));
+        }
+        if self.g.arch == Arch::MOSHI && !self.is_empty() && self.cached_rows() == 0 {
+            // Rebuild separately so a failed replay leaves the prefix intact.
+            let mut rebuilt = self.g.session(self.flash);
+            for (input, &position) in self.moshi_inputs.iter().zip(&self.positions) {
+                match input {
+                    crate::Input::Token(id) => rebuilt.forward(Some(*id), &[], position)?,
+                    crate::Input::Embedding(row) => rebuilt.forward(None, row, position)?,
+                };
+            }
+            *self = rebuilt;
         }
         self.forward(token, embedding, pos)
     }
@@ -2963,9 +2988,28 @@ impl Session<'_> {
         let mut recurrent_rows = vec![];
         let mut selected = Vec::new();
         // mirrors: src/models/cogvlm.cpp selects visual experts for projected embeddings.
+        // mirrors: src/llama-model.cpp::create_memory. Moshi shares one
+        // position window across layers. Equal positions remain visible together.
+        let moshi = g.arch == Arch::MOSHI;
+        let evict = if moshi {
+            let start = self.len() - self.cached_rows();
+            let floor = (pos + 1).saturating_sub(g.layers[0].window);
+            self.positions[start..].partition_point(|p| *p < floor)
+        } else {
+            0
+        };
         let vision = g.arch == Arch::COGVLM && token.is_none();
         for (i, l) in g.layers.iter().enumerate() {
-            let cache = &self.cache[l.source.unwrap_or(i)];
+            let history = &mut self.cache[l.source.unwrap_or(i)];
+            let (cache, wrapped): (&[Entry], &[Entry]) = if moshi {
+                let (a, b) = history.as_slices();
+                (
+                    &a[evict.min(a.len())..],
+                    &b[evict.saturating_sub(a.len())..],
+                )
+            } else {
+                (history.make_contiguous(), &[])
+            };
             let p = &l.prefix;
             if g.wkv != 0 {
                 pending.push(g.rwkv_block(l, &mut x, cache.last(), &mut first)?);
@@ -3018,7 +3062,7 @@ impl Session<'_> {
                 g.attention(
                     (l, vision),
                     query.as_deref().unwrap_or(&a),
-                    cache,
+                    (cache, wrapped),
                     (&self.positions, pos, slot),
                     l.source.map(|j| &pending[j]),
                     self.flash,
@@ -3040,7 +3084,8 @@ impl Session<'_> {
             // mirrors: src/models/falcon-h1.cpp. Commit both histories together.
             if g.arch == Arch::FALCON_H1 {
                 let ssm = l.ssm.as_ref().ok_or_else(|| bad("Falcon-H1 SSM"))?;
-                let (state_out, row) = ssm.step(g, p, &a, &self.cache[g.layers.len() + i])?;
+                let (state_out, row) =
+                    ssm.step(g, p, &a, self.cache[g.layers.len() + i].make_contiguous())?;
                 add(&mut y, &state_out)?;
                 recurrent_rows.push(row);
             }
@@ -3209,7 +3254,17 @@ impl Session<'_> {
             .iter_mut()
             .zip(pending.into_iter().chain(recurrent_rows))
         {
-            c.push(e)
+            // Evict only after all layers and the output projection succeed.
+            if evict != 0 {
+                c.drain(..evict);
+            }
+            c.push_back(e)
+        }
+        if moshi {
+            self.moshi_inputs.push(match token {
+                Some(id) => crate::Input::Token(id),
+                None => crate::Input::Embedding(embedding.to_vec()),
+            });
         }
         if let Some((_, _, state)) = route {
             self.routes.push(state);

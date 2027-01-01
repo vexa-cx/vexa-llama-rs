@@ -2151,7 +2151,7 @@
 | `src/models/mistral4.cpp` | `llama` | partial — grouped_query_forward, mistral4_latent_attention |
 | `src/models/models.h` | `llama` | todo |
 | `src/models/modern-bert.cpp` | `llama` | partial — encoder_layouts (bidirectional forward and rank) |
-| `src/models/moshi.cpp` | `llama` | partial — grouped_query_forward, moshi_input_only_tokens, moshi_window_per_layer |
+| `src/models/moshi.cpp` | `llama` | partial — grouped_query_forward, moshi_input_only_tokens, moshi_window_per_layer, moshi_ring_rewind, moshi_ring_frame_rollback |
 | `src/models/mpt.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/muse-glimmer.cpp` | `llama` | todo |
 | `src/models/muse-spark.cpp` | `llama` | todo |
