@@ -227,3 +227,9 @@ updated: 2027-01-01
 - Replaced full Moshi KV history with per-layer rings. Session::cached_rows reports resident rows independently of logical length. Equal positions share the window. Inputs and positions are retained for lazy replay after rewind.
 - Tested 60 tokens with a three-position window, both attention modes, rollback after eviction, repeated positions and projected frames. Total input history still grows with the prefix.
 - Passed 167 tests per profile (dev and release), strict Clippy, formatting and four offline release tests. The audit matched 2,342 source paths, 142 CPU paths and 46 pending graphs.
+
+### Per-layer sliding KV retention
+- Extended eviction to eight additional decoder families with independent local and global layers. Rewind checks all layers, including when the first layer keeps the full prefix. Session::cached_rows_for_layer exposes individual row counts.
+- Compared 210 Spark2.5 output vectors against the prior full-history Rust implementation across two mixed layouts and one global layout in both attention modes. All matched exactly. The regression test checks residency, rewind and failed prompt rollback.
+- Global rows and replay inputs still grow with sequence length. Shared KV and recurrent paths are unchanged.
+- Passed 168 tests in each of dev and release, strict Clippy, formatting, source audit and four offline release tests.

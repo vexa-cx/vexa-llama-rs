@@ -3944,3 +3944,34 @@ fn moshi_ring_frame_rollback() -> Result<()> {
     assert_eq!(run(false)?, run(true)?);
     Ok(())
 }
+
+#[test]
+fn spark_mixed_cache() -> Result<()> {
+    for mask in [vec![0, 1, 0, 1], vec![1, 0, 1, 0], vec![0; 4]] {
+        let model = reload_fixture(SPARK2_5, 4, spark_fields(mask.clone(), 3, 500.), "-")?;
+        let ids: Vec<_> = (0..35).map(|i| (i * 7 + 1) % 128).collect();
+        for flash in [false, true] {
+            let mut s = model.session(flash)?;
+            for &id in &ids {
+                s.decode(id)?;
+                for (i, &local) in mask.iter().enumerate() {
+                    let expected = if local == 1 { s.len().min(3) } else { s.len() };
+                    assert_eq!(s.cached_rows_for_layer(i), Some(expected));
+                }
+                assert_eq!(s.cached_rows_for_layer(4), None);
+            }
+            s.truncate(11);
+            assert_eq!(
+                s.decode(9)?,
+                model.logits(&[&ids[..11], &[9]].concat(), flash)?
+            );
+            assert!(s.extend(&[4, 5, 6, 128]).is_err());
+            assert_eq!(s.len(), 12);
+            assert_eq!(
+                s.decode(7)?,
+                model.logits(&[&ids[..11], &[9, 7]].concat(), flash)?
+            );
+        }
+    }
+    Ok(())
+}

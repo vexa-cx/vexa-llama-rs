@@ -89,6 +89,7 @@ fn cap(x: f32, limit: f32) -> f32 {
     }
 }
 pub(crate) struct CpuGraph {
+    bounded: bool,
     text_rope_sections: Option<(usize, usize)>,
     residual: f32,
     temperature: f32,
@@ -134,7 +135,7 @@ pub struct Session<'a> {
     routes: Vec<(usize, u64)>,
     positions: Vec<usize>,
     cache: Vec<VecDeque<Entry>>,
-    moshi_inputs: Vec<crate::Input>,
+    replay_inputs: Vec<crate::Input>,
     flash: bool,
 }
 
@@ -1860,7 +1861,21 @@ impl CpuGraph {
                 base,
             });
         }
+        // Only independent attention layers can evict their own KV rows.
+        let bounded = matches!(
+            arch,
+            Arch::MOSHI
+                | Arch::PLAMO3
+                | Arch::SPARK2_5
+                | Arch::DOMYN_EDGE
+                | Arch::MAPLE
+                | Arch::BIENENELFE1
+                | Arch::KOLIBRI1
+                | Arch::MAION_CODER
+                | Arch::ERGO
+        ) && layers.iter().any(|l| l.window > 0);
         Ok(Self {
+            bounded,
             text_rope_sections,
             residual,
             temperature,
@@ -1922,7 +1937,7 @@ impl CpuGraph {
         Session {
             routes: vec![],
             positions: vec![],
-            moshi_inputs: vec![],
+            replay_inputs: vec![],
             g: self,
             flash,
             cache: (0..self.layers.len() * if self.arch == Arch::FALCON_H1 { 2 } else { 1 })
@@ -2387,7 +2402,7 @@ impl CpuGraph {
         }
         let cache = if l.chunk {
             &cache[positions.partition_point(|&v| v < pos / 8192 * 8192)..]
-        } else if l.window > 0 && self.arch != Arch::MOSHI {
+        } else if l.window > 0 && !self.bounded {
             &cache[positions.partition_point(|&v| v < (pos + 1).saturating_sub(l.window))..]
         } else {
             cache
@@ -2866,13 +2881,18 @@ impl Session<'_> {
         self.cache[0].len()
     }
 
-    /// Discard tokens following a prefix. Moshi replays evicted rows on the next append.
+    /// Resident history rows for a zero-based model layer.
+    pub fn cached_rows_for_layer(&self, layer: usize) -> Option<usize> {
+        self.g.layers.get(layer).map(|_| self.cache[layer].len())
+    }
+
+    /// Discard tokens following a prefix. Evicted rows are replayed on the next append.
     pub fn truncate(&mut self, n: usize) {
         if n >= self.len() {
             return;
         }
-        let rebuild = self.g.arch == Arch::MOSHI && self.cached_rows() < self.len();
-        self.moshi_inputs.truncate(n);
+        let rebuild = self.g.bounded && self.cache.iter().any(|rows| rows.len() < self.len());
+        self.replay_inputs.truncate(n);
         self.positions.truncate(n);
         self.routes.truncate(n);
         for layer in &mut self.cache {
@@ -2909,10 +2929,10 @@ impl Session<'_> {
                 "use Model::decision_scores",
             ));
         }
-        if self.g.arch == Arch::MOSHI && !self.is_empty() && self.cached_rows() == 0 {
+        if self.g.bounded && !self.is_empty() && self.cached_rows() == 0 {
             // Rebuild separately so a failed replay leaves the prefix intact.
             let mut rebuilt = self.g.session(self.flash);
-            for (input, &position) in self.moshi_inputs.iter().zip(&self.positions) {
+            for (input, &position) in self.replay_inputs.iter().zip(&self.positions) {
                 match input {
                     crate::Input::Token(id) => rebuilt.forward(Some(*id), &[], position)?,
                     crate::Input::Embedding(row) => rebuilt.forward(None, row, position)?,
@@ -2988,20 +3008,20 @@ impl Session<'_> {
         let mut recurrent_rows = vec![];
         let mut selected = Vec::new();
         // mirrors: src/models/cogvlm.cpp selects visual experts for projected embeddings.
-        // mirrors: src/llama-model.cpp::create_memory. Moshi shares one
-        // position window across layers. Equal positions remain visible together.
-        let moshi = g.arch == Arch::MOSHI;
-        let evict = if moshi {
-            let start = self.len() - self.cached_rows();
-            let floor = (pos + 1).saturating_sub(g.layers[0].window);
-            self.positions[start..].partition_point(|p| *p < floor)
-        } else {
-            0
+        // A local layer holds a suffix of the logical positions. Equal
+        // positions must stay together, even across a ring wrap.
+        let expired = |i: usize, resident: usize| {
+            if !g.bounded || g.layers[i].window == 0 {
+                return 0;
+            }
+            let floor = (pos + 1).saturating_sub(g.layers[i].window);
+            self.positions[self.positions.len() - resident..].partition_point(|p| *p < floor)
         };
         let vision = g.arch == Arch::COGVLM && token.is_none();
         for (i, l) in g.layers.iter().enumerate() {
             let history = &mut self.cache[l.source.unwrap_or(i)];
-            let (cache, wrapped): (&[Entry], &[Entry]) = if moshi {
+            let (cache, wrapped): (&[Entry], &[Entry]) = if g.bounded {
+                let evict = expired(i, history.len());
                 let (a, b) = history.as_slices();
                 (
                     &a[evict.min(a.len())..],
@@ -3249,19 +3269,21 @@ impl Session<'_> {
         if g.arch == Arch::MOSHI {
             out.resize(g.w.get("token_embd.weight")?.dims[1], f32::NEG_INFINITY);
         }
-        for (c, e) in self
+        for (i, (c, e)) in self
             .cache
             .iter_mut()
             .zip(pending.into_iter().chain(recurrent_rows))
+            .enumerate()
         {
             // Evict only after all layers and the output projection succeed.
+            let evict = expired(i, c.len());
             if evict != 0 {
                 c.drain(..evict);
             }
             c.push_back(e)
         }
-        if moshi {
-            self.moshi_inputs.push(match token {
+        if g.bounded {
+            self.replay_inputs.push(match token {
                 Some(id) => crate::Input::Token(id),
                 None => crate::Input::Embedding(embedding.to_vec()),
             });
