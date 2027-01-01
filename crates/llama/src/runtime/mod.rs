@@ -261,7 +261,9 @@ impl CpuGraph {
         if rot == 0
             || rot % 2 != 0
             || rot > width
-            || !deep && arch != Arch::MIMO2 && int("attention.value_length", 0, d / h)? != width
+            || !deep
+                && !matches!(arch, Arch::MIMO2 | Arch::PLAMO3)
+                && int("attention.value_length", 0, d / h)? != width
         {
             return Err(bad("head width"));
         }
@@ -1064,6 +1066,33 @@ impl CpuGraph {
                 return Err(bad("GQA"));
             }
             let prefix = format!("blk.{i}");
+            // mirrors: src/models/plamo3.cpp. QKV and SwiGLU use packed projections.
+            if arch == Arch::PLAMO3 {
+                let size = int("attention.value_length", 0, d / h)?;
+                let ff = int("feed_forward_length", i, 0)?;
+                if ff == 0 || experts != 0 {
+                    return Err(bad("PLaMo 3 dense layout"));
+                }
+                let packed = width
+                    .checked_add(size)
+                    .and_then(|n| n.checked_mul(kv))
+                    .and_then(|n| n.checked_add(heads * width))
+                    .ok_or_else(|| bad("PLaMo 3 QKV width"))?;
+                w.expect(&format!("{prefix}.attn_qkv.weight"), &[d, packed])?;
+                w.expect(
+                    &format!("{prefix}.ffn_up.weight"),
+                    &[
+                        d,
+                        ff.checked_mul(2).ok_or_else(|| bad("PLaMo 3 FFN width"))?,
+                    ],
+                )?;
+                w.expect(&format!("{prefix}.ffn_down.weight"), &[ff, d])?;
+                if let Some(Value::Array(_, v)) = meta("attention.sliding_window_pattern") {
+                    if v.len() != count || int("attention.sliding_window_pattern", i, 2)? > 1 {
+                        return Err(bad("PLaMo 3 window mask"));
+                    }
+                }
+            }
             if arch == Arch::COGVLM {
                 let ff = int("feed_forward_length", i, 0)?;
                 if kv != heads
@@ -1203,7 +1232,17 @@ impl CpuGraph {
             let swa = llama4 && int("attention.sliding_window", 0, 8192)? != 0;
             let pattern = "attention.sliding_window_pattern";
             // mirrors: src/models/openai-moe.cpp, alternating local and full attention
-            let period = int(pattern, i, if arch == Arch::OPENAI_MOE { 2 } else { 4 })?;
+            let period = int(
+                pattern,
+                i,
+                if arch == Arch::OPENAI_MOE {
+                    2
+                } else if arch == Arch::PLAMO3 {
+                    8
+                } else {
+                    4
+                },
+            )?;
             let local_pattern = if matches!(meta(pattern), Some(Value::Array(..))) {
                 period != 0
             } else {
@@ -1233,7 +1272,7 @@ impl CpuGraph {
             let exa_local =
                 (arch == Arch::EXAONE4 && count == 64 || arch == Arch::EXAONE_MOE) && local_pattern;
             let mixed_local = laguna_local || interleaved && local_pattern;
-            let af_local = (spark || matches!(arch, Arch::MELLUM | Arch::AFMOE))
+            let af_local = (spark || matches!(arch, Arch::PLAMO3 | Arch::MELLUM | Arch::AFMOE))
                 && int("attention.sliding_window", 0, 0)? > 0
                 && local_pattern;
             let openai_local = arch == Arch::OPENAI_MOE && local_pattern;
@@ -1245,7 +1284,10 @@ impl CpuGraph {
                 || exa_local
                 || cohere_local && arch == Arch::COHERE2
             {
-                float("rope.freq_base_swa", base)?
+                float(
+                    "rope.freq_base_swa",
+                    if arch == Arch::PLAMO3 { 10000. } else { base },
+                )?
             } else {
                 base
             };
@@ -1749,7 +1791,7 @@ impl CpuGraph {
             if spark || arch == Arch::STEP35 && w.has(&format!("{prefix}.attn_gate.weight")) {
                 w.expect(&format!("{prefix}.attn_gate.weight"), &[d, heads])?;
             }
-            let (value_width, value_scale) = if arch == Arch::MIMO2 {
+            let (value_width, value_scale) = if matches!(arch, Arch::MIMO2 | Arch::PLAMO3) {
                 let size = int("attention.value_length", 0, d / h)?;
                 if size == 0 {
                     return Err(bad("value length"));
@@ -1766,7 +1808,7 @@ impl CpuGraph {
                     Some(Value::F32(v)) if v.is_finite() => *v,
                     _ => return Err(bad("attention.value_scale")),
                 };
-                (size, scale)
+                (size, if arch == Arch::PLAMO3 { 1. } else { scale })
             } else {
                 (width, 1.)
             };
@@ -1825,7 +1867,12 @@ impl CpuGraph {
             logit_scale,
             mla,
             gemma,
-            post: post || ergo || maion || is_bienenelfe || arch == Arch::DOMYN_EDGE,
+            post: post
+                || arch == Arch::PLAMO3
+                || ergo
+                || maion
+                || is_bienenelfe
+                || arch == Arch::DOMYN_EDGE,
             attn_cap,
             final_cap,
             scale,
@@ -1909,7 +1956,10 @@ impl CpuGraph {
             }
             return Ok(x);
         }
-        let w = if self.arch == Arch::FALCON_H1 && name.ends_with(".ffn_norm") {
+        let w = if self.arch == Arch::FALCON_H1 && name.ends_with(".ffn_norm")
+            || self.arch == Arch::PLAMO3
+                && (name.ends_with(".post_attention_norm") || name.ends_with(".post_ffw_norm"))
+        {
             self.w.expect(name, &[x.len()])?
         } else {
             self.w.expect(&format!("{name}.weight"), &[x.len()])?
@@ -2015,6 +2065,7 @@ impl CpuGraph {
                 Arch::GEMMA_EMBEDDING
                     | Arch::GEMMA4
                     | Arch::GEMMA3
+                    | Arch::PLAMO3
                     | Arch::QWEN3
                     | Arch::VLLM_DECISION2
                     | Arch::OPENELM
@@ -2556,7 +2607,10 @@ impl CpuGraph {
             // mirrors: src/models/phi3.cpp::graph, fused SwiGLU
             // mirrors: src/models/chatglm.cpp and glm4.cpp
             let gate = if fused
-                || matches!(self.arch, Arch::PHI3 | Arch::CHATGLM | Arch::GLM4)
+                || matches!(
+                    self.arch,
+                    Arch::PLAMO3 | Arch::PHI3 | Arch::CHATGLM | Arch::GLM4
+                )
                 || (self.arch == Arch::GRANITE_SWA && suffix == "_shexp")
             {
                 if up.len() % 2 != 0 {

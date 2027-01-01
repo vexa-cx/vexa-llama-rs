@@ -52,7 +52,7 @@ pub(crate) fn builder(arch: Arch) -> Result<Builder, Error> {
         Arch::PHIMOE => Ok(CpuGraph::build),
         Arch::PLAMO => Ok(CpuGraph::build),
         Arch::PLAMO2 => Err(Error::Arch("graph not ported: PLAMO2".into())),
-        Arch::PLAMO3 => Err(Error::Arch("graph not ported: PLAMO3".into())),
+        Arch::PLAMO3 => Ok(CpuGraph::build),
         Arch::CODESHELL => Ok(CpuGraph::build),
         Arch::ORION => Ok(CpuGraph::build),
         Arch::INTERNLM2 => Ok(CpuGraph::build),

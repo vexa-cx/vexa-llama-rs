@@ -235,6 +235,7 @@ for variant in arch:
         'PHI3',
         'PHIMOE',
         'PLAMO',
+        'PLAMO3',
         'PLM',
         'QWEN',
         'QWEN2',

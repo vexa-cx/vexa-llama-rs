@@ -236,6 +236,22 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         let mut add = |name: &str, dims: &[u64]| {
             weights.push((format!("blk.{i}.{name}.weight"), dims.to_vec()))
         };
+        if arch == PLAMO3 {
+            for key in ["attn_norm", "ffn_norm"] {
+                add(key, &[16]);
+            }
+            for key in ["attn_q_norm", "attn_k_norm"] {
+                add(key, &[8]);
+            }
+            add("attn_qkv", &[16, 30]);
+            add("attn_output", &[12, 16]);
+            add("ffn_up", &[16, 80]);
+            add("ffn_down", &[40, 16]);
+            for key in ["post_attention_norm", "post_ffw_norm"] {
+                weights.push((format!("blk.{i}.{key}"), vec![16]));
+            }
+            continue;
+        }
         if matches!(arch, RWKV6QWEN2 | ARWKV7 | RWKV6 | RWKV7) {
             let hybrid = matches!(arch, RWKV6QWEN2 | ARWKV7);
             add("attn_norm", &[16]);
@@ -1243,6 +1259,7 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        PLAMO3,
         COGVLM,
         HUNYUAN_VL,
         MISTRAL4,
@@ -1394,6 +1411,13 @@ fn grouped_query_forward() -> Result<()> {
         } else {
             vec![]
         };
+        if arch == PLAMO3 {
+            extra.extend([
+                ("attention.value_length", Value::U32(6)),
+                ("attention.sliding_window", Value::U32(2)),
+                ("attention.sliding_window_pattern", Value::U32(2)),
+            ]);
+        }
         if arch == SPARK2_5 {
             extra = spark_fields(vec![1, 0, 1, 0], 2, 500.);
         }
@@ -3762,5 +3786,28 @@ fn cogvlm_visual_experts() -> Result<()> {
     let mirrored = Model::load_from_reader(file.encode()?.as_slice(), Default::default())?;
     assert_eq!(visual, mirrored.logits(&[0], false)?);
     assert!(reload_fixture(COGVLM, 4, vec![], "blk.1.vis_down.weight").is_err());
+    Ok(())
+}
+
+#[test]
+fn plamo3_window_schedule() -> Result<()> {
+    let run = |window, value, mask: Option<Value<'static>>, omit| {
+        let mut fields = vec![
+            ("attention.sliding_window", Value::U32(window)),
+            ("attention.value_length", Value::U32(value)),
+        ];
+        if let Some(mask) = mask {
+            fields.push(("attention.sliding_window_pattern", mask));
+        }
+        reload_fixture(PLAMO3, 8, fields, omit)?.logits(&[2, 3, 7, 9], false)
+    };
+    let mask = |v: Vec<u32>| Some(Value::Array(4, v.into_iter().map(Value::U32).collect()));
+    let a = run(2, 6, None, "-")?;
+    assert_eq!(a, run(2, 6, mask(vec![1, 1, 1, 1, 1, 1, 1, 0]), "-")?);
+    assert_ne!(a, run(2, 6, Some(Value::U32(2)), "-")?);
+    assert_eq!(run(0, 6, None, "-")?, run(2, 6, mask(vec![0; 8]), "-")?);
+    assert!(run(2, 8, None, "-").is_err());
+    assert!(run(2, 6, mask(vec![1; 7]), "-").is_err());
+    assert!(run(2, 6, None, "blk.1.post_ffw_norm").is_err());
     Ok(())
 }

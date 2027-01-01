@@ -2175,7 +2175,7 @@
 | `src/models/phimoe.cpp` | `llama` | partial — grouped_query_forward, expert_mass |
 | `src/models/plamo.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/plamo2.cpp` | `llama` | todo |
-| `src/models/plamo3.cpp` | `llama` | todo |
+| `src/models/plamo3.cpp` | `llama` | partial — grouped_query_forward, plamo3_window_schedule |
 | `src/models/plm.cpp` | `llama` | partial — grouped_query_forward, plm_projection |
 | `src/models/pockettts.cpp` | `llama` | todo |
 | `src/models/qwen.cpp` | `llama` | partial — grouped_query_forward |
