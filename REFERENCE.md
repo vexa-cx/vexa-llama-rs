@@ -56,9 +56,9 @@ EXAONE MoE covers alternating local rotary and global non-rotary attention. DOTS
 
 SmallThinker tests exercise gated ReLU experts and dense-first sliding attention with short sequences. BitNet tests cover the F32 graph and both intermediate RMS normalizations. Apertus accepts scalar or per-layer xIELU coefficients. These tests do not establish numerical parity with production checkpoints.
 
-Kimi Linear and BailingMoE3 test alternating recurrent KDA and compressed MLA layers on synthetic F32 text models. The session saves a recurrent matrix per token and layer to support exact prefix rollback. Long contexts can therefore consume substantial memory. Tests cover separate Q/K/V convolution weights and split MLA key/value projections. Production checkpoints, multi-axis positions and NextN remain unverified.
+Kimi Linear and BailingMoE3 test alternating recurrent KDA and compressed MLA layers on synthetic F32 text models. Each KDA layer retains its latest matrix and recent convolution inputs. MLA history grows with the prefix. Tests cover separate Q/K/V convolution weights and split MLA key/value projections. Production checkpoints, multi-axis positions and NextN remain unverified.
 
-RWKV6Qwen2 uses grouped keys and values with gated linear attention. ARWKV7 supports five or six time-mix streams depending on whether both output gate projections are present. Both use a single shifted input plus a recurrent matrix per layer and token. Tests exercise F32 synthetic models and cache replay. Numerical parity with production weights remains unverified.
+RWKV6Qwen2 uses grouped keys and values with gated linear attention. ARWKV7 supports five or six time-mix streams depending on whether both output gate projections are present. Both use a single shifted input plus the latest recurrent matrix per layer. Tests exercise F32 synthetic models and cache replay. Numerical parity with production weights remains unverified.
 
 OpenAI MoE tests cover alternating attention windows, attention sinks, projection biases and clipped SwiGLU with top-k routing. MiniMax M2 tests cover partial rotary positions and normalization across projected channels. Both use synthetic F32 weights.
 
@@ -128,7 +128,7 @@ Attention sinks contribute learned scores to softmax normalization without occup
 
 Gemma 4 can share local and global KV history between layers. `Session::cache_owner(i)` identifies the supplying layer. `cached_rows_for_layer(i)` reports the rows visible to the reader. Use `total_cached_rows()` to count physical rows across all cache buffers once. For example, with a two-position window, one local owner, one global owner and two readers, 16 consecutive tokens occupy 18 rows. Row counts exclude replay inputs and do not measure allocated bytes.
 
-Each session owns its history. A failed prompt append restores the prefix. Other decoder paths retain full K/V history. This history and per-token Qwen3.5 and Qwen3-Next recurrent snapshots trade memory for exact rewind. Inline paired LoRA factors on 2D projections have unit scale. External adapter files, scaled RoPE outside the Laguna and Mellum YaRN paths, multimodal positions, multi-token prediction and general production checkpoint parity remain unverified or unsupported. The independent golden logits cover the tiny Llama case. The other forward tests check generated F32 inputs, shapes, cache behavior and online softmax agreement.
+Each session owns its history. A failed prompt append restores the prefix. RWKV layers keep one state row. Mamba, gated delta and KDA buffers keep the latest matrix and up to K−1 raw convolution inputs for a kernel of width K. Falcon-H1 keeps the SSM buffers separate from global attention. A recurrent session reconstructs a truncated prefix on the next append using retained input IDs or embeddings and positions. Rewind time grows with prefix length. Global attention still retains full K/V history. Inline paired LoRA factors on 2D projections have unit scale. External adapter files, scaled RoPE outside the Laguna and Mellum YaRN paths, multimodal positions, multi-token prediction and general production checkpoint parity remain unverified or unsupported. The independent golden logits cover the tiny Llama case. The other forward tests check generated F32 inputs, shapes, cache behavior and online softmax agreement.
 
 The CPU scheduler reuses workers for matrix products. Scheduler::mul_mat expands encoded weights once per call, then computes scalar row products. The tests compare serial and threaded results for 37 storage types and check F32 and Q8_0 greedy generation against 16 reference tokens.
 
@@ -207,7 +207,7 @@ Context processes causal rows synchronously. Each output is associated with a se
 
 Sequence editing replays the retained inputs. Copying a range replaces the destination history. Positions must stay nondecreasing. These choices can differ from directly editing native KV cells. Rust snapshots use GGSN v11 or GGSQ v4 followed by an RSR1 marker and a model fingerprint. They store sequence inputs and positions. The cache is reconstructed on load and previous output buffers are cleared. Use these files only with this Rust implementation. They are incompatible with native llama.cpp snapshots.
 
-The sparse and recurrent paths retain per-token history for rewind. The CPU implementation uses F32 internally. DeepSeek support currently requires split latent projections, unscaled RoPE and ungrouped expert routing. The forward tests exercise small generated networks and do not establish parity for arbitrary checkpoints.
+Recurrent paths retain inputs for replay. Sparse attention retains its indexing history. The CPU implementation uses F32 internally. DeepSeek support currently requires split latent projections, unscaled RoPE and ungrouped expert routing. The forward tests exercise small generated networks and do not establish parity for arbitrary checkpoints.
 
 ### Encoders and reranking
 

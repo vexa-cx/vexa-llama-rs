@@ -256,3 +256,9 @@ updated: 2027-01-01
 - Compared 60 logit vectors against the previous full-history Rust path on synthetic fixtures with missing, zero and positive window metadata in both attention modes. All matched exactly. Covered sparse and repeated positions, boundary failures, rewind and rollback.
 - Global history and replay inputs still grow. Production checkpoint parity remains unverified.
 - Passed 173 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.
+
+### Recurrent state retention
+- RWKV keeps a single state row per layer. SSM, gated delta and KDA paths retain the newest state matrix and the convolution input tail. Falcon-H1 bounds only its parallel SSM buffers. Truncated sessions replay their inputs on the next append.
+- Compared 578 output vectors from 17 synthetic decoder variants against the previous full-history Rust path. All matched exactly. The grouped forward test checks row counts, multiple rewinds and invalid prompt rollback in both attention modes.
+- Replay inputs, positions and global attention can still grow with the prefix. Production checkpoint parity and total allocation savings remain unmeasured.
+- Passed 173 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.

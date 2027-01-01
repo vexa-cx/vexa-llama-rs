@@ -93,6 +93,7 @@ fn cap(x: f32, limit: f32) -> f32 {
 }
 pub(crate) struct CpuGraph {
     bounded: bool,
+    recurrent_limits: Vec<Option<usize>>,
     text_rope_sections: Option<(usize, usize)>,
     residual: f32,
     temperature: f32,
@@ -1886,8 +1887,32 @@ impl CpuGraph {
                     | Arch::MAION_CODER
                     | Arch::ERGO
             ) && layers.iter().any(|l| l.window > 0);
+        // A recurrent buffer needs one current state and the last K-1
+        // convolution inputs. Falcon-H1 keeps its SSM buffers after all KV layers.
+        let mut recurrent_limits = Vec::new();
+        if rwkv
+            || layers
+                .iter()
+                .any(|l| l.ssm.is_some() || l.delta.is_some() || l.kda.is_some())
+        {
+            if arch == Arch::FALCON_H1 {
+                recurrent_limits.resize(layers.len(), None);
+            }
+            recurrent_limits.extend(layers.iter().map(|l| {
+                if rwkv {
+                    return Some(1);
+                }
+                l.ssm
+                    .as_ref()
+                    .map(|s| s.kernel)
+                    .or_else(|| l.delta.as_ref().map(|d| d.kernel))
+                    .or_else(|| l.kda.as_ref().map(|k| k.taps))
+                    .map(|kernel| kernel.saturating_sub(1).max(1))
+            }));
+        }
         Ok(Self {
             bounded,
+            recurrent_limits,
             text_rope_sections,
             residual,
             temperature,
@@ -2911,13 +2936,14 @@ impl Session<'_> {
         if n >= self.len() {
             return;
         }
-        let rebuild = self.g.bounded
-            && self
-                .g
-                .layers
-                .iter()
-                .zip(&self.cache)
-                .any(|(l, rows)| l.source.is_none() && rows.len() < self.len());
+        let rebuild = !self.g.recurrent_limits.is_empty()
+            || self.g.bounded
+                && self
+                    .g
+                    .layers
+                    .iter()
+                    .zip(&self.cache)
+                    .any(|(l, rows)| l.source.is_none() && rows.len() < self.len());
         self.replay_inputs.truncate(n);
         self.positions.truncate(n);
         self.routes.truncate(n);
@@ -2960,7 +2986,10 @@ impl Session<'_> {
                 "use Model::decision_scores",
             ));
         }
-        if self.g.bounded && !self.is_empty() && self.cached_rows() == 0 {
+        if (self.g.bounded || !self.g.recurrent_limits.is_empty())
+            && !self.is_empty()
+            && self.cached_rows() == 0
+        {
             // Rebuild separately so a failed replay leaves the prefix intact.
             let mut rebuilt = self.g.session(self.flash);
             for (input, &position) in self.replay_inputs.iter().zip(&self.positions) {
@@ -3320,6 +3349,18 @@ impl Session<'_> {
             .zip(pending.into_iter().chain(recurrent_rows))
             .enumerate()
         {
+            if let Some(&Some(limit)) = g.recurrent_limits.get(i) {
+                if c.len() == limit {
+                    c.pop_front();
+                }
+                // Only the newest row needs its matrix. Older rows still
+                // supply raw convolution inputs through k.
+                if let Some(previous) = c.back_mut() {
+                    previous.v = Vec::new();
+                }
+                c.push_back(e);
+                continue;
+            }
             // Gemma 4 readers use the owner's pending row and its stored history.
             if g.layers.get(i).is_some_and(|l| l.source.is_some()) {
                 continue;
@@ -3336,7 +3377,7 @@ impl Session<'_> {
             }
             c.push_back(e)
         }
-        if g.bounded {
+        if g.bounded || !g.recurrent_limits.is_empty() {
             self.replay_inputs.push(match token {
                 Some(id) => crate::Input::Token(id),
                 None => crate::Input::Embedding(embedding.to_vec()),

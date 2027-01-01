@@ -1666,6 +1666,28 @@ fn grouped_query_forward() -> Result<()> {
         let mut data = vec![];
         file.save(&mut data)?;
         let model = Model::load_from_reader(data.as_slice(), Default::default())?;
+        if matches!(
+            arch,
+            RWKV6
+                | RWKV7
+                | RWKV6QWEN2
+                | ARWKV7
+                | MAMBA
+                | MAMBA2
+                | JAMBA
+                | GRANITE_HYBRID
+                | NEMOTRON_H
+                | NEMOTRON_H_MOE
+                | FALCON_H1
+                | QWEN35
+                | QWEN35MOE
+                | QWEN3NEXT
+                | CLOVER_MOE
+                | KIMI_LINEAR
+                | BAILINGMOE3
+        ) {
+            check_recurrent_cache(&model, arch)?;
+        }
         let mut session = model.session(false)?;
         let first = session.extend(&[2, 4, 8])?;
         let second = session.decode(16)?;
@@ -4198,6 +4220,47 @@ fn llama4_chunk_cache() -> Result<()> {
             assert!(s.extend(&[7, 128]).is_err());
             assert_eq!(s.decode(7)?, scores[6]);
         }
+    }
+    Ok(())
+}
+
+fn check_recurrent_cache(model: &Model, arch: Arch) -> Result<()> {
+    let ids: Vec<_> = (0..17).map(|i| (i * 7 + 1) % 128).collect();
+    for flash in [false, true] {
+        let mut s = model.session(flash)?;
+        let mut scores = vec![];
+        for &id in &ids {
+            let out = s.decode(id)?;
+            assert!(out.iter().all(|v| v.is_finite()));
+            scores.push(out);
+        }
+        let n = ids.len();
+        let expected = match arch {
+            RWKV6 | RWKV7 | RWKV6QWEN2 | ARWKV7 => [1; 4],
+            MAMBA | MAMBA2 => [2; 4],
+            FALCON_H1 => [n; 4],
+            NEMOTRON_H | NEMOTRON_H_MOE => [2, n, n, n],
+            QWEN35 | QWEN35MOE | QWEN3NEXT | CLOVER_MOE => [2, 2, 2, n],
+            _ => [2, n, 2, n],
+        };
+        for (i, rows) in expected.iter().enumerate() {
+            assert_eq!(
+                s.cached_rows_for_layer(i),
+                Some(*rows),
+                "{arch:?} layer {i}"
+            );
+        }
+        let parallel = if arch == FALCON_H1 { 8 } else { 0 };
+        assert_eq!(
+            s.total_cached_rows(),
+            expected.iter().sum::<usize>() + parallel
+        );
+        s.truncate(6);
+        assert_eq!(s.decode(ids[6])?, scores[6]);
+        assert!(s.extend(&[4, 5, 128]).is_err());
+        assert_eq!(s.decode(ids[7])?, scores[7]);
+        s.truncate(1);
+        assert_eq!(s.decode(ids[1])?, scores[1]);
     }
     Ok(())
 }
