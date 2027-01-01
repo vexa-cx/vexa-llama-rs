@@ -1865,6 +1865,11 @@ impl CpuGraph {
         let bounded = matches!(
             arch,
             Arch::MOSHI
+                | Arch::FLINT
+                | Arch::GRANITE_SWA
+                | Arch::OPENAI_MOE
+                | Arch::MIMO2
+                | Arch::STEP35
                 | Arch::GEMMA2
                 | Arch::GEMMA3
                 | Arch::GEMMA4

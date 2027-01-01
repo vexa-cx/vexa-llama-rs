@@ -2077,7 +2077,7 @@
 | `src/models/exaone4.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/falcon-h1.cpp` | `llama` | partial — grouped_query_forward, parallel_hybrid_history |
 | `src/models/falcon.cpp` | `llama` | partial — grouped_query_forward |
-| `src/models/flint.cpp` | `llama` | partial — grouped_query_forward, flint_independent_masks |
+| `src/models/flint.cpp` | `llama` | partial — grouped_query_forward, flint_independent_masks, windowed_expert_cache |
 | `src/models/gemma-embedding.cpp` | `llama` | partial — dense_variants |
 | `src/models/gemma-embedding2.cpp` | `llama` | todo |
 | `src/models/gemma.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
@@ -2094,7 +2094,7 @@
 | `src/models/gptneox.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/granite-hybrid.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/granite-moe.cpp` | `llama` | partial — grouped_query_forward |
-| `src/models/granite-swa.cpp` | `llama` | partial — grouped_query_forward, granite_attention_sinks |
+| `src/models/granite-swa.cpp` | `llama` | partial — grouped_query_forward, granite_attention_sinks, windowed_expert_cache |
 | `src/models/granite-switch.cpp` | `llama` | partial — grouped_query_forward, switched_adapters, router_matches_causal_softmax |
 | `src/models/granite.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
 | `src/models/grok.cpp` | `llama` | partial — grouped_query_forward |
@@ -2139,7 +2139,7 @@
 | `src/models/maple.cpp` | `llama` | partial — grouped_query_forward, maple_local_attention |
 | `src/models/mellum.cpp` | `llama` | partial — grouped_query_forward, mellum_router_defaults, windowed_yarn |
 | `src/models/metis16.cpp` | `llama` | todo |
-| `src/models/mimo2.cpp` | `llama` | partial — grouped_query_forward, mimo_value_geometry |
+| `src/models/mimo2.cpp` | `llama` | partial — grouped_query_forward, mimo_value_geometry, windowed_expert_cache |
 | `src/models/minicpm.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
 | `src/models/minicpm3.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/minicpm5-moe.cpp` | `llama` | partial — grouped_query_forward |
@@ -2165,7 +2165,7 @@
 | `src/models/olmo.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
 | `src/models/olmo2.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
 | `src/models/olmoe.cpp` | `llama` | partial — grouped_query_forward, expert_mass |
-| `src/models/openai-moe.cpp` | `llama` | partial — grouped_query_forward, openai_selected_experts |
+| `src/models/openai-moe.cpp` | `llama` | partial — grouped_query_forward, openai_selected_experts, windowed_expert_cache |
 | `src/models/openelm.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/orion.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/paddleocr.cpp` | `llama` | partial — grouped_query_forward |
@@ -2208,7 +2208,7 @@
 | `src/models/stablelm.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/starcoder.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/starcoder2.cpp` | `llama` | partial — grouped_query_forward |
-| `src/models/step35.cpp` | `llama` | partial — grouped_query_forward, step35_head_gates |
+| `src/models/step35.cpp` | `llama` | partial — grouped_query_forward, step35_head_gates, windowed_expert_cache |
 | `src/models/t5.cpp` | `llama` | todo |
 | `src/models/t5encoder.cpp` | `llama` | todo |
 | `src/models/talkie.cpp` | `llama` | partial — talkie_embedding_skip, grouped_query_forward |

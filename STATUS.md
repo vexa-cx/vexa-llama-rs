@@ -238,3 +238,9 @@ updated: 2027-01-01
 - Gemma 2, 3 and 4 now evict local history per owner. Gemma 4 readers reuse the owner's ring and pending entry without appending empty rows. Rewind ignores unused reader buffers.
 - Added Session::cache_owner and Session::total_cached_rows. Tested row counts, early and late rewind, rollback and both attention modes. All 96 output vectors on synthetic fixtures matched the previous Rust implementation exactly. No production checkpoint comparison was performed.
 - Passed 169 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.
+
+### Windowed expert decoder caches
+- Enabled local KV eviction for Flint, Granite SWA, OpenAI MoE, MiMo2 and Step3.5. Global layers retain the prefix. Attention sinks remain independent of KV storage.
+- Compared 230 logit vectors from synthetic models against the previous full-history Rust path. All matched exactly. The regression test compares both attention modes at every step and checks row counts, rewind and rollback after an invalid token.
+- At 23 distinct positions, each four-layer fixture retained 50 of the original 92 KV rows. This count excludes replay inputs and does not measure total memory.
+- Passed 170 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.

@@ -4020,3 +4020,71 @@ fn gemma_cache_owners() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn windowed_expert_cache() -> Result<()> {
+    for arch in [FLINT, GRANITE_SWA, OPENAI_MOE, MIMO2, STEP35] {
+        let fields = match arch {
+            FLINT => {
+                let mut fields = hybrid_expert_fields();
+                fields.retain(|(k, _)| *k != "expert_weights_norm");
+                fields.extend(flint_fields());
+                fields
+            }
+            GRANITE_SWA => vec![
+                ("logit_scale", Value::F32(1.)),
+                ("attention.sliding_window", Value::U32(2)),
+                (
+                    "attention.sliding_window_pattern",
+                    Value::Array(4, [1, 0, 1, 0].into_iter().map(Value::U32).collect()),
+                ),
+                ("expert_count", Value::U32(4)),
+                ("expert_used_count", Value::U32(2)),
+                ("expert_shared_feed_forward_length", Value::U32(12)),
+            ],
+            OPENAI_MOE => vec![
+                ("attention.sliding_window", Value::U32(2)),
+                ("expert_count", Value::U32(4)),
+                ("expert_used_count", Value::U32(2)),
+                ("expert_feed_forward_length", Value::U32(20)),
+            ],
+            _ => interleaved_fields(arch),
+        };
+        let model = reload_fixture(arch, 4, fields, "-")?;
+        let ids: Vec<_> = (0..23).map(|i| (i * 13 + 1) % 128).collect();
+        let mut reference: Vec<Vec<f32>> = Vec::new();
+        for flash in [false, true] {
+            let mut session = model.session(flash)?;
+            for &id in &ids {
+                let logits = session.decode(id)?;
+                assert!(logits.iter().all(|v| v.is_finite()));
+                if flash {
+                    assert!(
+                        logits
+                            .iter()
+                            .zip(&reference[session.len() - 1])
+                            .all(|(a, b)| (a - b).abs() < 1e-5)
+                    );
+                } else {
+                    reference.push(logits);
+                }
+                let n = session.len();
+                for i in 0..4 {
+                    let rows = if i % 2 == 0 { n.min(2) } else { n };
+                    assert_eq!(
+                        session.cached_rows_for_layer(i),
+                        Some(rows),
+                        "{arch:?} layer {i}"
+                    );
+                }
+                assert_eq!(session.total_cached_rows(), 2 * (n + n.min(2)));
+            }
+            session.truncate(8);
+            assert_eq!(session.decode(ids[8])?, model.logits(&ids[..9], flash)?);
+            assert!(session.extend(&[4, 5, 6, 128]).is_err());
+            assert_eq!(session.len(), 9);
+            assert_eq!(session.decode(ids[9])?, model.logits(&ids[..10], flash)?);
+        }
+    }
+    Ok(())
+}
