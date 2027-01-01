@@ -244,3 +244,9 @@ updated: 2027-01-01
 - Compared 230 logit vectors from synthetic models against the previous full-history Rust path. All matched exactly. The regression test compares both attention modes at every step and checks row counts, rewind and rollback after an invalid token.
 - At 23 distinct positions, each four-layer fixture retained 50 of the original 92 KV rows. This count excludes replay inputs and does not measure total memory.
 - Passed 170 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.
+
+### Liquid short-convolution rings
+- LFM2, LFM2-MoE and LFM3 store at most K−1 projected rows per causal convolution and consume wrapped slices in chronological order. Eviction occurs after a successful forward pass. Local attention in mixed LFM2 and LFM3 graphs uses position windows independently.
+- All 210 output vectors from three synthetic models and two attention modes matched the earlier full-history Rust path. Regression coverage includes rewind, invalid prompt rollback, repeated and skipped positions and an embedding input.
+- Replay inputs, positions and global attention still grow with sequence length. Production checkpoints remain unverified.
+- Passed 172 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.

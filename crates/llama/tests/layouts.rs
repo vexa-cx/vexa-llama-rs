@@ -4088,3 +4088,68 @@ fn windowed_expert_cache() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn liquid_cache() -> Result<()> {
+    for arch in [LFM2, LFM2MOE, LFM3] {
+        let mut fields = liquid_fields(arch);
+        if arch == LFM2 {
+            fields.push(("attention.sliding_window", Value::U32(3)));
+        }
+        let m = reload_fixture(arch, 4, fields, "-")?;
+        let ids: Vec<_> = (0..35).map(|i| (i * 17 + 2) % 128).collect();
+        for flash in [false, true] {
+            let mut s = m.session(flash)?;
+            for &id in &ids {
+                s.decode(id)?;
+                let n = s.len();
+                let mut expected = [n.min(2), n, n.min(2), n];
+                if arch == LFM2 {
+                    expected[1] = n.min(3);
+                    expected[3] = n.min(3);
+                }
+                if arch == LFM3 {
+                    expected[1] = n.min(2);
+                }
+                for (i, count) in expected.into_iter().enumerate() {
+                    assert_eq!(
+                        s.cached_rows_for_layer(i),
+                        Some(count),
+                        "{arch:?} layer {i}"
+                    );
+                }
+            }
+            s.truncate(11);
+            assert_eq!(s.decode(ids[11])?, m.logits(&ids[..12], flash)?);
+            assert!(s.extend(&[1, 2, 3, 128]).is_err());
+            assert_eq!(s.decode(ids[12])?, m.logits(&ids[..13], flash)?);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn liquid_cache_position_gaps() -> Result<()> {
+    use vexa_llama_rs::{BatchExt, Context, Input};
+    let model = reload_fixture(LFM3, 4, liquid_fields(LFM3), "-")?;
+    let mut batch = BatchExt::prompt(&[1, 2, 3, 4, 5, 6, 7], 0);
+    for (row, pos) in batch.rows.iter_mut().zip([0, 8, 8, 8, 9, 20, 20]) {
+        row.position = Some(pos);
+    }
+    batch.rows[5].input = Input::Embedding(vec![0.31; 16]);
+    let run = |rollback: bool| -> Result<Vec<f32>> {
+        let mut context = Context::new(&model, Default::default())?;
+        context.process(&batch)?;
+        if rollback {
+            assert!(
+                context
+                    .process(&BatchExt::prompt(&[9, 10, 11, 128], 0))
+                    .is_err()
+            );
+        }
+        context.process(&BatchExt::prompt(&[12], 0))?;
+        Ok(context.logits(0).unwrap().to_vec())
+    };
+    assert_eq!(run(false)?, run(true)?);
+    Ok(())
+}

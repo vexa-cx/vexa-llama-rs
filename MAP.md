@@ -2121,9 +2121,9 @@
 | `src/models/kokoro.cpp` | `llama` | todo |
 | `src/models/laguna.cpp` | `llama` | partial — grouped_query_forward, laguna_gate_layouts, windowed_yarn |
 | `src/models/lfm-base.cpp` | `llama` | partial — grouped_query_forward, causal_channel_order |
-| `src/models/lfm2.cpp` | `llama` | partial — grouped_query_forward, shortconv_validation |
-| `src/models/lfm2moe.cpp` | `llama` | partial — grouped_query_forward, shortconv_validation |
-| `src/models/lfm3.cpp` | `llama` | partial — grouped_query_forward, shortconv_validation |
+| `src/models/lfm2.cpp` | `llama` | partial — grouped_query_forward, shortconv_validation, liquid_cache |
+| `src/models/lfm2moe.cpp` | `llama` | partial — grouped_query_forward, shortconv_validation, liquid_cache |
+| `src/models/lfm3.cpp` | `llama` | partial — grouped_query_forward, shortconv_validation, liquid_cache, liquid_cache_position_gaps |
 | `src/models/lilicorr.cpp` | `llama` | todo |
 | `src/models/limite.cpp` | `llama` | todo |
 | `src/models/llada-moe.cpp` | `llama` | partial — diffusion_forward |

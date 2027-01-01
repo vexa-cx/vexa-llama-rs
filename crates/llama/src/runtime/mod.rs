@@ -1862,26 +1862,27 @@ impl CpuGraph {
             });
         }
         // Each KV owner evicts rows according to its own window.
-        let bounded = matches!(
-            arch,
-            Arch::MOSHI
-                | Arch::FLINT
-                | Arch::GRANITE_SWA
-                | Arch::OPENAI_MOE
-                | Arch::MIMO2
-                | Arch::STEP35
-                | Arch::GEMMA2
-                | Arch::GEMMA3
-                | Arch::GEMMA4
-                | Arch::PLAMO3
-                | Arch::SPARK2_5
-                | Arch::DOMYN_EDGE
-                | Arch::MAPLE
-                | Arch::BIENENELFE1
-                | Arch::KOLIBRI1
-                | Arch::MAION_CODER
-                | Arch::ERGO
-        ) && layers.iter().any(|l| l.window > 0);
+        let bounded = layers.iter().any(|l| l.taps > 0)
+            || matches!(
+                arch,
+                Arch::MOSHI
+                    | Arch::FLINT
+                    | Arch::GRANITE_SWA
+                    | Arch::OPENAI_MOE
+                    | Arch::MIMO2
+                    | Arch::STEP35
+                    | Arch::GEMMA2
+                    | Arch::GEMMA3
+                    | Arch::GEMMA4
+                    | Arch::PLAMO3
+                    | Arch::SPARK2_5
+                    | Arch::DOMYN_EDGE
+                    | Arch::MAPLE
+                    | Arch::BIENENELFE1
+                    | Arch::KOLIBRI1
+                    | Arch::MAION_CODER
+                    | Arch::ERGO
+            ) && layers.iter().any(|l| l.window > 0);
         Ok(Self {
             bounded,
             text_rope_sections,
@@ -2223,7 +2224,7 @@ impl CpuGraph {
         let p = &l.prefix;
         // mirrors: src/models/deci.cpp
         if l.taps != 0 {
-            return lfm::step(&self.w, p, x, cache, l.taps);
+            return lfm::step(&self.w, p, x, (cache, wrapped), l.taps);
         }
         if self.arch == Arch::DECI && l.kv == 0 {
             return Ok((
@@ -3035,7 +3036,7 @@ impl Session<'_> {
         // A local layer holds a suffix of the logical positions. Equal
         // positions must stay together, even across a ring wrap.
         let expired = |i: usize, resident: usize| {
-            if !g.bounded || g.layers[i].window == 0 {
+            if !g.bounded || g.layers[i].taps != 0 || g.layers[i].window == 0 {
                 return 0;
             }
             let floor = (pos + 1).saturating_sub(g.layers[i].window);
@@ -3305,7 +3306,12 @@ impl Session<'_> {
                 continue;
             }
             // Evict only after all layers and the output projection succeed.
-            let evict = expired(i, c.len());
+            // Short convolutions need taps - 1 previous inputs during the
+            // forward pass. Retire the oldest only when committing this row.
+            let evict = match g.layers.get(i) {
+                Some(l) if l.taps != 0 => c.len().saturating_sub(l.taps - 2),
+                _ => expired(i, c.len()),
+            };
             if evict != 0 {
                 c.drain(..evict);
             }
