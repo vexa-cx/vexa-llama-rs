@@ -652,7 +652,16 @@ impl CpuGraph {
             None
         };
         w.expect("token_embd.weight", &[d, vocab])?;
-        if w.has("output.weight") {
+        // mirrors: src/models/moshi.cpp permits input-only vocabulary entries.
+        if arch == Arch::MOSHI {
+            let shape = &w.get("output.weight")?.dims;
+            if !matches!(shape.as_slice(),[n,rows] if *n==d && (1..=vocab).contains(rows))
+                || rot != width
+                || experts != 0
+            {
+                return Err(bad("Moshi output or attention geometry"));
+            }
+        } else if w.has("output.weight") {
             w.expect("output.weight", &[d, vocab])?;
         }
         // mirrors: src/models/gemma.cpp, gemma2.cpp, gemma3.cpp
@@ -1064,6 +1073,9 @@ impl CpuGraph {
                 && (heads == 0 || kv == 0 || heads % kv != 0 || heads.checked_mul(width).is_none())
             {
                 return Err(bad("GQA"));
+            }
+            if arch == Arch::MOSHI && heads.checked_mul(width) != Some(d) {
+                return Err(bad("Moshi query width"));
             }
             let prefix = format!("blk.{i}");
             // mirrors: src/models/plamo3.cpp. QKV and SwiGLU use packed projections.
@@ -1627,7 +1639,8 @@ impl CpuGraph {
             // mirrors: src/models/granite-swa.cpp
             let window = if small_local {
                 4096
-            } else if mixed_local
+            } else if arch == Arch::MOSHI
+                || mixed_local
                 || ergo && local_pattern
                 || af_local
                 || openai_local
@@ -2108,6 +2121,7 @@ impl CpuGraph {
                 let (a, b) = if matches!(
                     self.arch,
                     Arch::BAILINGMOE
+                        | Arch::MOSHI
                         | Arch::ERGO
                         | Arch::LLAMA
                         | Arch::MAINCODER
@@ -3185,6 +3199,10 @@ impl Session<'_> {
         }
         if !out.iter().all(|v| v.is_finite()) {
             return Err(bad("non-finite logits"));
+        }
+        // Preserve the finite check on actual model scores before masking.
+        if g.arch == Arch::MOSHI {
+            out.resize(g.w.get("token_embd.weight")?.dims[1], f32::NEG_INFINITY);
         }
         for (c, e) in self
             .cache

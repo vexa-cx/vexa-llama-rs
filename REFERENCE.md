@@ -72,6 +72,8 @@ Cohere2MoE supports parallel attention and FFN branches with split or fused rout
 
 Dream, LLaDA, LLaDA-MoE and RND1 support [bidirectional scoring and iterative generation](#diffusion-generation).
 
+Moshi accepts token IDs or precomputed frame embeddings at model width. All layers use the same positive sliding window. If the output head is shorter than the input vocabulary, the remaining scores are negative infinity. Those IDs remain valid inputs. The CPU implementation retains history for replay. It does not implement a bounded ring buffer, raw audio processing or audio code generation.
+
 PLaMo 3 uses fused QKV and SwiGLU projections, per-head query and key normalization and separate post-attention and post-FFN RMS gains. Key and value widths can differ. With a positive sliding window the default pattern uses full attention every eighth layer. A scalar period or a layer mask can override this pattern. Without a sliding window every layer uses full attention.
 
 CogVLM routes token IDs to language projections and Input::Embedding rows to visual projections. Supply projected vectors at model width through Context::process. Both paths use the same KV history and unscaled RoPE with base 10000. This subset requires equal query and KV head counts. Raw image processing and the vision projector remain unavailable.
@@ -151,7 +153,7 @@ Open a file with `ModelParams { vocab_only: true, ..Default::default() }`. This 
 - `model.hparams()?` returns the typed GGUF fields in the architecture namespace, including unrecognized keys. `model.gguf()?` exposes every namespace. `model.save(writer)?` preserves the original file.
 - `model.arch().layout()` exposes direct metadata and tensor declarations from the supplied source. The key prefix `%s` stands for the GGUF architecture name. Tensor placeholders `{i}` and `{expert}` denote indices.
 - `model.validate_layout()?` checks common fields, expert routing limits, architecture-specific declarations and required weights. The 15 dense and eight BERT-family validators check dimensions. Other architectures use static checks. Conditional weights, alternate representations and dimensions for those architectures still need verification alongside their graphs. Passing this check does not imply that a production checkpoint can run.
-- `model.arch().check_graph()` resolves the same builder as normal loading. 141 architectures have a CPU builder. The remaining 47 recognized variants return `Error::Arch` with the missing graph name. The file loader wraps this in `std::io::Error` for compatibility. `Arch::UNKNOWN` is separate from the 188 names.
+- `model.arch().check_graph()` resolves the same builder as normal loading. 142 architectures have a CPU builder. The remaining 46 recognized variants return `Error::Arch` with the missing graph name. The file loader wraps this in `std::io::Error` for compatibility. `Arch::UNKNOWN` is separate from the 188 names.
 
 The catalog has model-specific declarations for 186 architectures. CLIP is a quantization-only placeholder in the upstream model factory. GPTJ has an enum name and no factory entry in this release. Neither supplies a tensor layout here. KOLIBRI1 shares BIENENELFE1's loader in the supplied release.
 

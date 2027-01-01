@@ -111,7 +111,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         }
     }
     let mut weights = vec![("token_embd.weight".to_owned(), vec![16, 128])];
-    if arch == LLADA_MOE {
+    if matches!(arch, LLADA_MOE | MOSHI) {
         weights.push(("output.weight".into(), vec![16, 128]));
     }
     if arch == LFM3 {
@@ -1259,6 +1259,7 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        MOSHI,
         PLAMO3,
         COGVLM,
         HUNYUAN_VL,
@@ -1664,6 +1665,9 @@ fn grouped_query_forward() -> Result<()> {
                 ("embedding_scale", Value::F32(1.5)),
                 ("residual_scale", Value::F32(0.75)),
             ]);
+        }
+        if arch == MOSHI {
+            extra.push(("attention.sliding_window", Value::U32(2)));
         }
         if arch == MISTRAL3 {
             extra.push(("realtime_delay_tokens", Value::U32(3)))
@@ -3809,5 +3813,72 @@ fn plamo3_window_schedule() -> Result<()> {
     assert!(run(2, 8, None, "-").is_err());
     assert!(run(2, 6, mask(vec![1; 7]), "-").is_err());
     assert!(run(2, 6, None, "blk.1.post_ffw_norm").is_err());
+    Ok(())
+}
+
+#[test]
+fn moshi_input_only_tokens() -> Result<()> {
+    use vexa_llama_rs::{BatchExt, Context, Input};
+    let load = |rows: usize, window| {
+        let mut bytes = vec![];
+        fixture(
+            MOSHI,
+            2,
+            vec![("attention.sliding_window", Value::U32(window))],
+            "-",
+        )?
+        .save(&mut bytes)?;
+        let mut file = gguf::Model::parse(&bytes)?;
+        let head = file
+            .tensors
+            .iter_mut()
+            .find(|t| t.name == "output.weight")
+            .unwrap();
+        let mut data = head.data.to_vec();
+        data.resize(rows * 16 * 4, 0);
+        head.dims[1] = rows as u64;
+        head.data = &data;
+        Model::load_from_reader(file.encode()?.as_slice(), Default::default())
+    };
+    let small = load(124, 2)?;
+    let full = load(128, 2)?;
+    let ids = [1, 3, 7, 127];
+    let expected = full.logits(&ids, false)?;
+    for flash in [false, true] {
+        let scores = small.logits(&ids, flash)?;
+        assert_eq!(scores.len(), 128);
+        assert!(
+            scores[..124]
+                .iter()
+                .zip(&expected)
+                .all(|(a, b)| (a - b).abs() < 1e-5)
+        );
+        assert_eq!(scores[124..], [f32::NEG_INFINITY; 4]);
+        assert!(small.greedy(&ids, 6, flash)?.iter().all(|id| *id < 124));
+    }
+    let mut ctx = Context::new(&small, Default::default())?;
+    let mut batch = BatchExt::prompt(&[0], 0);
+    batch.rows[0].input = Input::Embedding(vec![0.25; 16]);
+    ctx.process(&batch)?;
+    assert_eq!(ctx.logits(0).unwrap()[124..], [f32::NEG_INFINITY; 4]);
+    assert!(load(129, 2).is_err());
+    assert!(load(128, 0).is_err());
+    Ok(())
+}
+
+#[test]
+fn moshi_window_per_layer() -> Result<()> {
+    let run = |window, first| {
+        reload_fixture(
+            MOSHI,
+            2,
+            vec![("attention.sliding_window", Value::U32(window))],
+            "-",
+        )?
+        .logits(&[first, 3, 7, 9], false)
+    };
+    // Two width-two layers can propagate information back two positions.
+    assert_eq!(run(2, 1)?, run(2, 2)?);
+    assert_ne!(run(4, 1)?, run(4, 2)?);
     Ok(())
 }

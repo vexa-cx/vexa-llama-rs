@@ -215,6 +215,7 @@ for variant in arch:
         'MISTRAL3',
         'MISTRAL4',
         'MODERN_BERT',
+        'MOSHI',
         'MPT',
         'NANBEIGE',
         'NEMOTRON',

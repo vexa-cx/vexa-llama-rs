@@ -180,7 +180,7 @@ pub(crate) fn builder(arch: Arch) -> Result<Builder, Error> {
         Arch::NANBEIGE => Ok(CpuGraph::build),
         Arch::QWEN3TTS => Ok(CpuGraph::build),
         Arch::POCKETTTS => Err(Error::Arch("graph not ported: POCKETTTS".into())),
-        Arch::MOSHI => Err(Error::Arch("graph not ported: MOSHI".into())),
+        Arch::MOSHI => Ok(CpuGraph::build),
         Arch::ZONOS3 => Err(Error::Arch("graph not ported: ZONOS3".into())),
         Arch::KOKORO => Err(Error::Arch("graph not ported: KOKORO".into())),
         Arch::TINY_VOCA => Err(Error::Arch("graph not ported: TINY_VOCA".into())),
