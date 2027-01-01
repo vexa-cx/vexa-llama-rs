@@ -88,6 +88,7 @@ fn cap(x: f32, limit: f32) -> f32 {
     }
 }
 pub(crate) struct CpuGraph {
+    text_rope_sections: Option<(usize, usize)>,
     residual: f32,
     temperature: f32,
     floor: usize,
@@ -269,6 +270,7 @@ impl CpuGraph {
             Arch::OPENAI_MOE
                 | Arch::SMALLTHINKER
                 | Arch::APERTUS
+                | Arch::HUNYUAN_VL
                 | Arch::HUNYUAN_DENSE
                 | Arch::CHAMELEON
                 | Arch::TALKIE
@@ -280,7 +282,29 @@ impl CpuGraph {
         {
             return Err(bad("full rotary head required"));
         }
-        if arch == Arch::HUNYUAN_DENSE && meta("rope.scaling.alpha").is_some() {
+        let hunyuan_dense = matches!(arch, Arch::HUNYUAN_DENSE | Arch::HUNYUAN_VL);
+        // mirrors: src/llama-batch.cpp expands text positions to [p, p, p, 0].
+        let mut text_rope_sections = None;
+        if arch == Arch::HUNYUAN_VL {
+            let key = "rope.dimension_sections";
+            if let Some(value) = meta(key) {
+                if matches!(value,Value::Array(_,v) if v.len()!=4) {
+                    return Err(bad(key));
+                }
+                let mut total = 0usize;
+                for i in 0..4 {
+                    total = total.checked_add(int(key, i, 0)?).ok_or_else(|| bad(key))?;
+                }
+                if total > width {
+                    return Err(bad(key));
+                }
+                let fourth = int(key, 3, 0)?;
+                if int(key, 0, 0)? > 0 && int(key, 1, 0)? > 0 && fourth > 0 {
+                    text_rope_sections = Some((total, total - fourth));
+                }
+            }
+        }
+        if hunyuan_dense && !matches!(meta("rope.scaling.alpha"), None | Some(Value::F32(0.))) {
             let alpha = float("rope.scaling.alpha", 1.)?;
             if width <= 2 {
                 return Err(bad("NTK head width"));
@@ -468,6 +492,15 @@ impl CpuGraph {
             int("expert_used_count", 0, 0)?
         };
         let experts = int("expert_count", 0, 0)?;
+        // mirrors: src/llama-model.cpp treats a single Hunyuan expert as dense.
+        let (experts, used) = if hunyuan_dense {
+            if experts > 1 {
+                return Err(bad("dense Hunyuan expert count"));
+            }
+            (0, 0)
+        } else {
+            (experts, used)
+        };
         if hybrid_mla && used == 0
             || used > experts
             || (used == 0) != (experts == 0)
@@ -1742,6 +1775,7 @@ impl CpuGraph {
             });
         }
         Ok(Self {
+            text_rope_sections,
             residual,
             temperature,
             floor,
@@ -2030,6 +2064,13 @@ impl CpuGraph {
                 } else {
                     (j, j + l.rot / 2)
                 };
+                // mirrors: ggml_mrope_cache_init repeats the section schedule.
+                if self
+                    .text_rope_sections
+                    .is_some_and(|(period, start)| j % period >= start)
+                {
+                    continue;
+                }
                 let theta = pos as f32 * l.base.powf(-2. * j as f32 / l.rot as f32)
                     / factors.map_or(1., |v| v[j]);
                 let (s, c) = l
@@ -2040,7 +2081,7 @@ impl CpuGraph {
             // mirrors: src/models/hunyuan-moe.cpp and hunyuan-vl.cpp and src/models/maincoder.cpp
             if matches!(
                 self.arch,
-                Arch::MAINCODER | Arch::HUNYUAN_DENSE | Arch::HUNYUAN_MOE
+                Arch::MAINCODER | Arch::HUNYUAN_VL | Arch::HUNYUAN_DENSE | Arch::HUNYUAN_MOE
             ) {
                 rms(head, self.eps, self.w.expect(name, &[width])?)
             }

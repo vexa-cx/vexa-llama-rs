@@ -770,6 +770,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             arch,
             GEMMA3
                 | APERTUS
+                | HUNYUAN_VL
                 | HUNYUAN_DENSE
                 | HUNYUAN_MOE
                 | EXAONE4
@@ -1231,6 +1232,7 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        HUNYUAN_VL,
         MISTRAL4,
         SPARK2_5,
         ERGO,
@@ -1585,7 +1587,10 @@ fn grouped_query_forward() -> Result<()> {
         if arch == MPT {
             extra.push(("attention.max_alibi_bias", Value::F32(8.)))
         }
-        if matches!(arch, QWEN2VL | PADDLEOCR | QWEN3TTS | QWEN3VL | QWEN3VLMOE) {
+        if matches!(
+            arch,
+            HUNYUAN_VL | QWEN2VL | PADDLEOCR | QWEN3TTS | QWEN3VL | QWEN3VLMOE
+        ) {
             extra.push((
                 "rope.dimension_sections",
                 Value::Array(4, [2, 1, 1, 0].into_iter().map(Value::U32).collect()),
@@ -3585,5 +3590,38 @@ fn mistral4_latent_attention() -> Result<()> {
     ] {
         assert!(run(MISTRAL4, name).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn hunyuan_vl_text_positions() -> Result<()> {
+    let run = |arch, alpha, sections: Vec<u32>, experts, omit| {
+        let mut fields = vec![
+            ("rope.scaling.alpha", Value::F32(alpha)),
+            ("expert_count", Value::U32(experts)),
+            ("expert_used_count", Value::U32(experts)),
+        ];
+        if !sections.is_empty() {
+            fields.push((
+                "rope.dimension_sections",
+                Value::Array(4, sections.into_iter().map(Value::U32).collect()),
+            ));
+        }
+        reload_fixture(arch, 4, fields, omit)?.logits(&[2, 3, 7, 9], false)
+    };
+    let dense = run(HUNYUAN_DENSE, 8., vec![], 0, "-")?;
+    assert_eq!(dense, run(HUNYUAN_VL, 8., vec![2, 1, 1, 0], 1, "-")?);
+    assert_eq!(dense, run(HUNYUAN_VL, 8., vec![], 0, "-")?);
+    let plain = run(HUNYUAN_VL, 0., vec![], 0, "-")?;
+    assert_eq!(plain, run(HUNYUAN_VL, 1., vec![2, 1, 1, 0], 0, "-")?);
+    let fourth = run(HUNYUAN_VL, 1., vec![1; 4], 0, "-")?;
+    assert_ne!(plain, fourth);
+    assert_eq!(fourth, run(HUNYUAN_VL, 1., vec![2, 1, 0, 1], 0, "-")?);
+    assert_ne!(plain, dense);
+    for sections in [vec![1; 3], vec![3; 4]] {
+        assert!(run(HUNYUAN_VL, 1., sections, 0, "-").is_err());
+    }
+    assert!(run(HUNYUAN_VL, 1., vec![], 2, "-").is_err());
+    assert!(run(HUNYUAN_VL, 1., vec![], 0, "blk.1.attn_k_norm.weight").is_err());
     Ok(())
 }

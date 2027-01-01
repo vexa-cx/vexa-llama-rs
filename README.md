@@ -36,7 +36,7 @@ The [tiny model](tests/fixtures/tiny.gguf) has synthetic weights. Its repeatable
 | :--- | :--- | :--- |
 | [GGUF](crates/gguf) | **v2 and v3** | Read and write metadata, validate tensor layouts and access tensor bytes. |
 | [Tokenization](crates/llama/src/tokenizer) | **Selected vocabularies** | Encode and decode BPE, SentencePiece, WordPiece, UGM, RWKV and PLaMo 2/3 text. |
-| [Generation](crates/llama/tests/layouts.rs) | **123 decoder layouts** | Compute logits, decode incrementally, reuse cached tokens and replay a branch. |
+| [Generation](crates/llama/tests/layouts.rs) | **124 decoder layouts** | Compute logits, decode incrementally, reuse cached tokens and replay a branch. |
 | [Embeddings](crates/llama/tests/encoders.rs) | **10 encoder layouts** | Encode complete sequences, pool vectors and compare cosine similarity. |
 | [Diffusion](crates/llama/src/runtime/diffusion.rs) | **3 layouts** | Score all positions or generate a fixed-length continuation with greedy denoising. |
 | [Option scoring](crates/llama/src/runtime/decision.rs) | **Decision2** | Score multiple answers to one question in a single sequence. |
@@ -46,7 +46,7 @@ The [tiny model](tests/fixtures/tiny.gguf) has synthetic weights. Its repeatable
 | Image and audio input | **Unavailable** | Multimodal model names below cover selected text paths only. |
 
 > [!NOTE]
-> Vexa is an in-progress Rust port of llama.cpp 1.2.0. Small test models exercise **137 of 188** recognized architecture names. A passing layout test covers a specific configuration. Check your model’s tokenizer, tensor shapes and quantization before relying on its output.
+> Vexa is an in-progress Rust port of llama.cpp 1.2.0. Small test models exercise **138 of 188** recognized architecture names. A passing layout test covers a specific configuration. Check your model’s tokenizer, tensor shapes and quantization before relying on its output.
 
 ## Examples
 
@@ -113,7 +113,7 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 
 <!-- layouts -->
 <details>
-<summary><strong>CPU decoders</strong> · 123</summary>
+<summary><strong>CPU decoders</strong> · 124</summary>
 
 | Initial | GGUF architecture names |
 | :---: | :--- |
@@ -124,7 +124,7 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 | **E** | `ergo` · `ernie4_5` · `ernie4_5-moe` · `exaone` · `exaone-moe` · `exaone4` |
 | **F** | `falcon` · `falcon-h1` · `flint` |
 | **G** | `gemma` · `gemma2` · `gemma3` · `gemma4` · `glm-dsa` · `glm4` · `glm4moe` · `gpt-oss` · `gpt2` · `gptneox` · `granite` · `granite_swa` · `granitehybrid` · `granitemoe` · `graniteswitch` · `grok` |
-| **H** | `hunyuan-dense` · `hunyuan-moe` |
+| **H** | `hunyuan-dense` · `hunyuan-moe` · `hunyuan_vl` |
 | **I** | `internlm2` |
 | **J** | `jais` · `jais2` · `jamba` |
 | **K** | `kimi-linear` · `kolibri1` |
@@ -176,7 +176,7 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 </details>
 
 <details>
-<summary><strong>Recognized names without an execution graph</strong> · 51</summary>
+<summary><strong>Recognized names without an execution graph</strong> · 50</summary>
 
 | Initial | GGUF architecture names |
 | :---: | :--- |
@@ -185,7 +185,7 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 | **D** | `deepseek4` · `deepseek41` · `dflash` · `dots3note` |
 | **E** | `eagle3` |
 | **G** | `gemma-embedding2` · `gemma3n` · `gemma4-assistant` · `glm5-next` · `gptj` · `grovemoe` |
-| **H** | `hrm_text` · `hunyuan_vl` · `hy_v3` · `hy_v4` · `hy_v4_flash` |
+| **H** | `hrm_text` · `hy_v3` · `hy_v4` · `hy_v4_flash` |
 | **I** | `inkling2` · `inkling2_loop` |
 | **K** | `k2-horizon` · `kimi-k3` · `kimi-k31` · `kokoro` |
 | **L** | `limite` |

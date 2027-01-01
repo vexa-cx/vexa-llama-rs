@@ -2102,7 +2102,7 @@
 | `src/models/hrm-text.cpp` | `llama` | todo |
 | `src/models/hunyuan-dense.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/hunyuan-moe.cpp` | `llama` | partial — grouped_query_forward |
-| `src/models/hunyuan-vl.cpp` | `llama` | todo |
+| `src/models/hunyuan-vl.cpp` | `llama` | partial — grouped_query_forward, hunyuan_vl_text_positions |
 | `src/models/hy-v3.cpp` | `llama` | todo |
 | `src/models/hy-v4-flash.cpp` | `llama` | todo |
 | `src/models/hy-v4.cpp` | `llama` | todo |

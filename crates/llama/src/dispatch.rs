@@ -133,7 +133,7 @@ pub(crate) fn builder(arch: Arch) -> Result<Builder, Error> {
         Arch::ERNIE4_5_MOE => Ok(CpuGraph::build),
         Arch::HUNYUAN_MOE => Ok(CpuGraph::build),
         Arch::HUNYUAN_DENSE => Ok(CpuGraph::build),
-        Arch::HUNYUAN_VL => Err(Error::Arch("graph not ported: HUNYUAN_VL".into())),
+        Arch::HUNYUAN_VL => Ok(CpuGraph::build),
         Arch::HY_V3 => Err(Error::Arch("graph not ported: HY_V3".into())),
         Arch::HY_V4 => Err(Error::Arch("graph not ported: HY_V4".into())),
         Arch::HY_V4_FLASH => Err(Error::Arch("graph not ported: HY_V4_FLASH".into())),

@@ -181,6 +181,7 @@ for variant in arch:
         'GROK',
         'HUNYUAN_DENSE',
         'HUNYUAN_MOE',
+        'HUNYUAN_VL',
         'INTERNLM2',
         'JAIS',
         'JAIS2',
