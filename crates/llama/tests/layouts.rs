@@ -1462,20 +1462,7 @@ fn grouped_query_forward() -> Result<()> {
             ]);
         }
         if arch == GEMMA4 {
-            extra.extend([
-                ("attention.key_length_swa", Value::U32(4)),
-                ("attention.value_length_swa", Value::U32(4)),
-                ("attention.sliding_window", Value::U32(2)),
-                ("attention.shared_kv_layers", Value::U32(2)),
-                (
-                    "attention.sliding_window_pattern",
-                    Value::Array(7, (0..4).map(|i| Value::Bool(i % 2 == 0)).collect()),
-                ),
-                ("embedding_length_per_layer_input", Value::U32(4)),
-                ("expert_count", Value::U32(4)),
-                ("expert_used_count", Value::U32(2)),
-                ("expert_feed_forward_length", Value::U32(20)),
-            ]);
+            extra.extend(gemma4_fields());
         }
         if matches!(
             arch,
@@ -3971,6 +3958,64 @@ fn spark_mixed_cache() -> Result<()> {
                 s.decode(7)?,
                 model.logits(&[&ids[..11], &[9, 7]].concat(), flash)?
             );
+        }
+    }
+    Ok(())
+}
+
+fn gemma4_fields() -> Vec<(&'static str, Value<'static>)> {
+    vec![
+        ("attention.key_length_swa", Value::U32(4)),
+        ("attention.value_length_swa", Value::U32(4)),
+        ("attention.sliding_window", Value::U32(2)),
+        ("attention.shared_kv_layers", Value::U32(2)),
+        (
+            "attention.sliding_window_pattern",
+            Value::Array(7, (0..4).map(|i| Value::Bool(i % 2 == 0)).collect()),
+        ),
+        ("embedding_length_per_layer_input", Value::U32(4)),
+        ("expert_count", Value::U32(4)),
+        ("expert_used_count", Value::U32(2)),
+        ("expert_feed_forward_length", Value::U32(20)),
+    ]
+}
+
+#[test]
+fn gemma_cache_owners() -> Result<()> {
+    for arch in [GEMMA2, GEMMA3, GEMMA4] {
+        let fields = if arch == GEMMA4 {
+            gemma4_fields()
+        } else {
+            vec![("attention.sliding_window", Value::U32(2))]
+        };
+        let m = reload_fixture(arch, 4, fields, "-")?;
+        for flash in [false, true] {
+            let mut s = m.session(flash)?;
+            for id in 1..=16 {
+                s.decode(id)?;
+                assert_eq!(s.cache_owner(4), None);
+                if arch == GEMMA4 {
+                    assert_eq!(s.total_cached_rows(), id + id.min(2));
+                }
+                for i in 0..4 {
+                    let owner = if arch == GEMMA4 { i % 2 } else { i };
+                    assert_eq!(s.cache_owner(i), Some(owner));
+                    let local = arch == GEMMA3 || i % 2 == 0;
+                    assert_eq!(
+                        s.cached_rows_for_layer(i),
+                        Some(if local { id.min(2) } else { id })
+                    );
+                }
+                if id == 2 {
+                    s.truncate(1);
+                    assert_eq!(s.cached_rows_for_layer(2), Some(1));
+                    s.decode(2)?;
+                }
+            }
+            s.truncate(6);
+            assert_eq!(s.decode(10)?, m.logits(&[1, 2, 3, 4, 5, 6, 10], flash)?);
+            assert!(s.extend(&[8, 9, 128]).is_err());
+            assert_eq!(s.decode(11)?, m.logits(&[1, 2, 3, 4, 5, 6, 10, 11], flash)?);
         }
     }
     Ok(())

@@ -1861,10 +1861,13 @@ impl CpuGraph {
                 base,
             });
         }
-        // Only independent attention layers can evict their own KV rows.
+        // Each KV owner evicts rows according to its own window.
         let bounded = matches!(
             arch,
             Arch::MOSHI
+                | Arch::GEMMA2
+                | Arch::GEMMA3
+                | Arch::GEMMA4
                 | Arch::PLAMO3
                 | Arch::SPARK2_5
                 | Arch::DOMYN_EDGE
@@ -2881,9 +2884,19 @@ impl Session<'_> {
         self.cache[0].len()
     }
 
-    /// Resident history rows for a zero-based model layer.
+    /// Total stored history rows across all cache buffers, counting shared KV once.
+    pub fn total_cached_rows(&self) -> usize {
+        self.cache.iter().map(|rows| rows.len()).sum()
+    }
+
+    /// Zero-based layer supplying history, including Gemma 4 shared KV.
+    pub fn cache_owner(&self, layer: usize) -> Option<usize> {
+        self.g.layers.get(layer).map(|l| l.source.unwrap_or(layer))
+    }
+
+    /// Resident rows visible to this layer. Shared layers report their owner's rows.
     pub fn cached_rows_for_layer(&self, layer: usize) -> Option<usize> {
-        self.g.layers.get(layer).map(|_| self.cache[layer].len())
+        self.cache_owner(layer).map(|owner| self.cache[owner].len())
     }
 
     /// Discard tokens following a prefix. Evicted rows are replayed on the next append.
@@ -2891,7 +2904,13 @@ impl Session<'_> {
         if n >= self.len() {
             return;
         }
-        let rebuild = self.g.bounded && self.cache.iter().any(|rows| rows.len() < self.len());
+        let rebuild = self.g.bounded
+            && self
+                .g
+                .layers
+                .iter()
+                .zip(&self.cache)
+                .any(|(l, rows)| l.source.is_none() && rows.len() < self.len());
         self.replay_inputs.truncate(n);
         self.positions.truncate(n);
         self.routes.truncate(n);
@@ -3019,9 +3038,10 @@ impl Session<'_> {
         };
         let vision = g.arch == Arch::COGVLM && token.is_none();
         for (i, l) in g.layers.iter().enumerate() {
-            let history = &mut self.cache[l.source.unwrap_or(i)];
+            let owner = l.source.unwrap_or(i);
+            let history = &mut self.cache[owner];
             let (cache, wrapped): (&[Entry], &[Entry]) = if g.bounded {
-                let evict = expired(i, history.len());
+                let evict = expired(owner, history.len());
                 let (a, b) = history.as_slices();
                 (
                     &a[evict.min(a.len())..],
@@ -3275,6 +3295,10 @@ impl Session<'_> {
             .zip(pending.into_iter().chain(recurrent_rows))
             .enumerate()
         {
+            // Gemma 4 readers use the owner's pending row and its stored history.
+            if g.layers.get(i).is_some_and(|l| l.source.is_some()) {
+                continue;
+            }
             // Evict only after all layers and the output projection succeed.
             let evict = expired(i, c.len());
             if evict != 0 {

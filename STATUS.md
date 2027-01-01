@@ -233,3 +233,8 @@ updated: 2027-01-01
 - Compared 210 Spark2.5 output vectors against the prior full-history Rust implementation across two mixed layouts and one global layout in both attention modes. All matched exactly. The regression test checks residency, rewind and failed prompt rollback.
 - Global rows and replay inputs still grow with sequence length. Shared KV and recurrent paths are unchanged.
 - Passed 168 tests in each of dev and release, strict Clippy, formatting, source audit and four offline release tests.
+
+### Gemma sliding windows and shared KV
+- Gemma 2, 3 and 4 now evict local history per owner. Gemma 4 readers reuse the owner's ring and pending entry without appending empty rows. Rewind ignores unused reader buffers.
+- Added Session::cache_owner and Session::total_cached_rows. Tested row counts, early and late rewind, rollback and both attention modes. All 96 output vectors on synthetic fixtures matched the previous Rust implementation exactly. No production checkpoint comparison was performed.
+- Passed 169 tests per profile (dev and release), strict Clippy, formatting, source audit and four offline release tests.

@@ -2081,11 +2081,11 @@
 | `src/models/gemma-embedding.cpp` | `llama` | partial — dense_variants |
 | `src/models/gemma-embedding2.cpp` | `llama` | todo |
 | `src/models/gemma.cpp` | `llama` | partial — dense_variants, grouped_query_forward |
-| `src/models/gemma2.cpp` | `llama` | partial — dense_variants, grouped_query_forward, gemma_local_mask |
-| `src/models/gemma3.cpp` | `llama` | partial — dense_variants, grouped_query_forward, gemma_local_mask |
+| `src/models/gemma2.cpp` | `llama` | partial — dense_variants, grouped_query_forward, gemma_local_mask, gemma_cache_owners |
+| `src/models/gemma3.cpp` | `llama` | partial — dense_variants, grouped_query_forward, gemma_local_mask, gemma_cache_owners |
 | `src/models/gemma3n.cpp` | `llama` | todo |
 | `src/models/gemma4-assistant.cpp` | `llama` | todo |
-| `src/models/gemma4.cpp` | `llama` | partial — grouped_query_forward |
+| `src/models/gemma4.cpp` | `llama` | partial — grouped_query_forward, gemma_cache_owners |
 | `src/models/glm-dsa.cpp` | `llama` | partial — grouped_query_forward, shared_indexer_replay |
 | `src/models/glm4-moe.cpp` | `llama` | partial — grouped_query_forward, glm_expert_selection |
 | `src/models/glm4.cpp` | `llama` | partial — grouped_query_forward |
