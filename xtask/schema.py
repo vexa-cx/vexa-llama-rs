@@ -248,6 +248,7 @@ for variant in arch:
         'QWEN3VL',
         'QWEN3VLMOE',
         'REFACT',
+        'RND1',
         'RWKV6',
         'RWKV6QWEN2',
         'RWKV7',

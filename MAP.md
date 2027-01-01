@@ -2194,7 +2194,7 @@
 | `src/models/raon1-mini.cpp` | `llama` | todo |
 | `src/models/refact.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/ricursive.cpp` | `llama` | todo |
-| `src/models/rnd1.cpp` | `llama` | todo |
+| `src/models/rnd1.cpp` | `llama` | partial — diffusion_forward, iterative_diffusion, rnd1_normalizes_selected_experts |
 | `src/models/rwkv6-base.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/rwkv6.cpp` | `llama` | partial — grouped_query_forward |
 | `src/models/rwkv6qwen2.cpp` | `llama` | partial — grouped_query_forward, qrwkv_grouped_heads |

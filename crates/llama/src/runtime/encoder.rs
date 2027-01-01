@@ -17,7 +17,7 @@ impl CpuGraph {
         crate::model::bert::supports(self.arch)
             || matches!(
                 self.arch,
-                GEMMA_EMBEDDING | LLAMA_EMBED | DREAM | LLADA | LLADA_MOE
+                GEMMA_EMBEDDING | LLAMA_EMBED | DREAM | LLADA | LLADA_MOE | RND1
             )
     }
     pub(crate) fn limit(&self) -> usize {
@@ -26,7 +26,7 @@ impl CpuGraph {
     fn enc_norm(&self, key: &str, mut x: Vec<f32>) -> Result<Vec<f32>> {
         if !matches!(
             self.arch,
-            NEO_BERT | EUROBERT | GEMMA_EMBEDDING | LLAMA_EMBED | DREAM | LLADA | LLADA_MOE
+            NEO_BERT | EUROBERT | GEMMA_EMBEDDING | LLAMA_EMBED | DREAM | LLADA | LLADA_MOE | RND1
         ) {
             let mean = x.iter().sum::<f32>() / x.len() as f32;
             for a in &mut x {
@@ -56,6 +56,7 @@ impl CpuGraph {
                 | DREAM
                 | LLADA
                 | LLADA_MOE
+                | RND1
         );
         let mut hidden = vec![];
         for &(pos, input) in rows {
@@ -110,7 +111,7 @@ impl CpuGraph {
                 }
                 for (key, vec) in [("q", &mut q), ("k", &mut k)] {
                     let name = format!("{p}.attn_{key}_norm");
-                    if !matches!(self.arch, GEMMA_EMBEDDING | LLADA_MOE)
+                    if !matches!(self.arch, GEMMA_EMBEDDING | LLADA_MOE | RND1)
                         && self.w.has(&format!("{name}.weight"))
                     {
                         *vec = self.enc_norm(&name, std::mem::take(vec))?
@@ -173,7 +174,7 @@ impl CpuGraph {
                 } else {
                     att.clone()
                 };
-                let mut ff = if matches!(self.arch, DREAM | LLADA | LLADA_MOE) {
+                let mut ff = if matches!(self.arch, DREAM | LLADA | LLADA_MOE | RND1) {
                     self.ff(l, &b, &att, None)?
                 } else {
                     self.encoder_ff(l, &b)?

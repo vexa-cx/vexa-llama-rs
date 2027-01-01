@@ -251,8 +251,10 @@ impl CpuGraph {
             int("rope.dimension_count", 0, width)?
         };
         // mirrors: src/models/dream.cpp, llada.cpp and llada-moe.cpp
-        if matches!(arch, Arch::DREAM | Arch::LLADA | Arch::LLADA_MOE)
-            && (rot != width || width.checked_mul(h) != Some(d))
+        if matches!(
+            arch,
+            Arch::DREAM | Arch::LLADA | Arch::LLADA_MOE | Arch::RND1
+        ) && (rot != width || width.checked_mul(h) != Some(d))
         {
             return Err(bad("diffusion head geometry"));
         }
@@ -527,6 +529,7 @@ impl CpuGraph {
                     | Arch::KOLIBRI1
                     | Arch::QWEN3MOE
                     | Arch::LLADA_MOE
+                    | Arch::RND1
                     | Arch::QWEN3VLMOE
                     | Arch::CLOVER_MOE
                     | Arch::QWEN35MOE
@@ -1340,7 +1343,7 @@ impl CpuGraph {
                 let n = if arch == Arch::COHERE2MOE && int("expert_feed_forward_length", i, 0)? == 0
                 {
                     ff
-                } else if matches!(arch, Arch::MELLUM | Arch::LLADA_MOE) {
+                } else if matches!(arch, Arch::MELLUM | Arch::LLADA_MOE | Arch::RND1) {
                     match int("expert_feed_forward_length", i, 0)? {
                         0 => ff / used,
                         n => n,
@@ -2011,6 +2014,7 @@ impl CpuGraph {
                     | Arch::KOLIBRI1
                     | Arch::QWEN3MOE
                     | Arch::LLADA_MOE
+                    | Arch::RND1
                     | Arch::QWEN3VLMOE
                     | Arch::CLOVER_MOE
                     | Arch::QWEN35MOE
@@ -2633,6 +2637,7 @@ impl CpuGraph {
         ids.truncate(l.experts_used);
         let mut out = vec![0.; x.len()];
         let weight = |i: usize| probs[i];
+        // mirrors: src/models/rnd1.cpp normalizes the selected softmax weights.
         let z: f32 = if !matches!(
             self.arch,
             Arch::QWEN2MOE | Arch::LLADA_MOE | Arch::JAMBA | Arch::OLMOE | Arch::DEEPSEEK

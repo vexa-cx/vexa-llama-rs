@@ -794,6 +794,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 | KOLIBRI1
                 | QWEN3MOE
                 | LLADA_MOE
+                | RND1
                 | QWEN3TTS
                 | QWEN3VL
                 | QWEN3VLMOE
@@ -1007,6 +1008,7 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
                 | SMALLTHINKER
                 | MELLUM
                 | LLADA_MOE
+                | RND1
                 | MAPLE
                 | BIENENELFE1
                 | KOLIBRI1
@@ -3038,10 +3040,10 @@ fn pangu_projection_bias() -> Result<()> {
 
 #[test]
 fn diffusion_forward() -> Result<()> {
-    for arch in [DREAM, LLADA, LLADA_MOE] {
+    for arch in [DREAM, LLADA, LLADA_MOE, RND1] {
         let build = |width, omit| {
             let mut fields = vec![];
-            if arch == LLADA_MOE {
+            if matches!(arch, LLADA_MOE | RND1) {
                 fields.extend([
                     ("expert_count", Value::U32(4)),
                     ("expert_used_count", Value::U32(2)),
@@ -3067,7 +3069,7 @@ fn diffusion_forward() -> Result<()> {
         for invalid in [&[][..], &[128], &[0; 129]] {
             assert!(m.diffusion_logits(invalid).is_err());
         }
-        if arch == LLADA_MOE {
+        if matches!(arch, LLADA_MOE | RND1) {
             assert_eq!(out, build(20, "-")?.diffusion_logits(&ids)?);
             assert!(build(19, "-").is_err());
             assert!(build(20, "blk.0.attn_q_norm.weight").is_err());
@@ -3107,8 +3109,8 @@ fn iterative_diffusion() -> Result<()> {
     use vexa_llama_rs::DiffusionSchedule::{Blocks, Timesteps};
     let mask = 127;
     let prompt = [1, 3];
-    for arch in [DREAM, LLADA, LLADA_MOE] {
-        let fields = if arch == LLADA_MOE {
+    for arch in [DREAM, LLADA, LLADA_MOE, RND1] {
+        let fields = if matches!(arch, LLADA_MOE | RND1) {
             vec![
                 ("expert_count", Value::U32(4)),
                 ("expert_used_count", Value::U32(2)),
@@ -3134,7 +3136,7 @@ fn iterative_diffusion() -> Result<()> {
         };
         let mut ids = vec![1, 3, mask, mask, mask];
         for i in 2..5 {
-            let row = i - usize::from(arch == DREAM);
+            let row = i - usize::from(matches!(arch, DREAM | RND1));
             ids[i] = top(&model.diffusion_logits(&ids)?[row]);
         }
         assert_eq!(
@@ -3143,7 +3145,7 @@ fn iterative_diffusion() -> Result<()> {
         );
         let a = model.diffusion_logits(&[1, 3, mask])?;
         let b = model.diffusion_logits(&[mask; 3])?;
-        let i = 2 - usize::from(arch == DREAM);
+        let i = 2 - usize::from(matches!(arch, DREAM | RND1));
         let guided: Vec<_> = a[i]
             .iter()
             .zip(&b[i])
@@ -3623,5 +3625,74 @@ fn hunyuan_vl_text_positions() -> Result<()> {
     }
     assert!(run(HUNYUAN_VL, 1., vec![], 2, "-").is_err());
     assert!(run(HUNYUAN_VL, 1., vec![], 0, "blk.1.attn_k_norm.weight").is_err());
+    Ok(())
+}
+
+#[test]
+fn rnd1_normalizes_selected_experts() -> Result<()> {
+    // With uniform routing and identical experts, increasing top-k must
+    // preserve the output. Fix the expert width independently of top-k.
+    let run = |active| {
+        let fields = vec![
+            ("expert_count", Value::U32(4)),
+            ("expert_used_count", Value::U32(active)),
+            ("expert_feed_forward_length", Value::U32(20)),
+        ];
+        let mut bytes = vec![];
+        fixture(RND1, 2, fields, "-")?.save(&mut bytes)?;
+        let mut file = gguf::Model::parse(&bytes)?;
+        let copies: Vec<_> = file
+            .tensors
+            .iter()
+            .map(|t| {
+                if t.name.ends_with("ffn_gate_inp.weight") {
+                    Some(vec![0; t.data.len()])
+                } else if t.name.ends_with("_exps.weight") {
+                    Some(t.data[..t.data.len() / 4].repeat(4))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (tensor, data) in file.tensors.iter_mut().zip(&copies) {
+            if let Some(row) = data {
+                tensor.data = row;
+            }
+        }
+        Model::load_from_reader(file.encode()?.as_slice(), Default::default())?
+            .diffusion_logits(&[1, 3, 7, 9])
+    };
+    let one = run(1)?;
+    assert_eq!(one, run(2)?);
+    assert_eq!(one, run(4)?);
+    assert!(run(0).is_err());
+    assert!(run(5).is_err());
+    Ok(())
+}
+
+#[test]
+fn rnd1_unshifted_override() -> Result<()> {
+    use vexa_llama_rs::DiffusionSchedule::Blocks;
+    let fields = vec![
+        ("expert_count", Value::U32(4)),
+        ("expert_used_count", Value::U32(2)),
+    ];
+    let mut bytes = vec![];
+    fixture(RND1, 2, fields, "-")?.save(&mut bytes)?;
+    let mut file = gguf::Model::parse(&bytes)?;
+    file.metadata
+        .push(("diffusion.shift_logits", Value::Bool(false)));
+    let model = Model::load_from_reader(file.encode()?.as_slice(), Default::default())?;
+    let logits = model.diffusion_logits(&[1, 3, 127])?;
+    let best = logits[2][..127]
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .unwrap()
+        .0;
+    assert_eq!(
+        model.diffusion_generate(&[1, 3], 127, 1, 1, Blocks(1), 0.)?,
+        [best]
+    );
     Ok(())
 }

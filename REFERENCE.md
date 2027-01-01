@@ -70,7 +70,7 @@ Laguna supports per-head and per-channel softplus gates, shared experts and full
 
 Cohere2MoE supports parallel attention and FFN branches with split or fused routed experts. NextN is unsupported. MiniCPM5 MoE uses channel gates before the attention output projection and a selection bias for routed experts. Tests use synthetic F32 weights. Real checkpoint parity remains open.
 
-Dream, LLaDA and LLaDA-MoE support [bidirectional scoring and iterative generation](#diffusion-generation).
+Dream, LLaDA, LLaDA-MoE and RND1 support [bidirectional scoring and iterative generation](#diffusion-generation).
 
 Hunyuan-VL supports text tokens only. The decoder applies NTK frequency scaling and normalizes queries and keys after rotary encoding. Text uses positions [p, p, p, 0], leaving the fourth rotary section unchanged. Image inputs and independent spatial positions remain unsupported. Hunyuan Dense and Hunyuan-VL treat a single expert as a dense feed-forward layer.
 
@@ -147,7 +147,7 @@ Open a file with `ModelParams { vocab_only: true, ..Default::default() }`. This 
 - `model.hparams()?` returns the typed GGUF fields in the architecture namespace, including unrecognized keys. `model.gguf()?` exposes every namespace. `model.save(writer)?` preserves the original file.
 - `model.arch().layout()` exposes direct metadata and tensor declarations from the supplied source. The key prefix `%s` stands for the GGUF architecture name. Tensor placeholders `{i}` and `{expert}` denote indices.
 - `model.validate_layout()?` checks common fields, expert routing limits, architecture-specific declarations and required weights. The 15 dense and eight BERT-family validators check dimensions. Other architectures use static checks. Conditional weights, alternate representations and dimensions for those architectures still need verification alongside their graphs. Passing this check does not imply that a production checkpoint can run.
-- `model.arch().check_graph()` resolves the same builder as normal loading. 138 architectures have a CPU builder. The remaining 50 recognized variants return `Error::Arch` with the missing graph name. The file loader wraps this in `std::io::Error` for compatibility. `Arch::UNKNOWN` is separate from the 188 names.
+- `model.arch().check_graph()` resolves the same builder as normal loading. 139 architectures have a CPU builder. The remaining 49 recognized variants return `Error::Arch` with the missing graph name. The file loader wraps this in `std::io::Error` for compatibility. `Arch::UNKNOWN` is separate from the 188 names.
 
 The catalog has model-specific declarations for 186 architectures. CLIP is a quantization-only placeholder in the upstream model factory. GPTJ has an enum name and no factory entry in this release. Neither supplies a tensor layout here. KOLIBRI1 shares BIENENELFE1's loader in the supplied release.
 
@@ -201,6 +201,8 @@ Run `cargo test --offline -p vexa-llama-rs --test encoders --test layouts --test
 
 ## Diffusion generation
 
+RND1 uses bidirectional attention and normalizes selected expert weights after top-k selection. When the output projection is absent, it reuses the token embedding matrix. The default expert width is the feed-forward width divided by the number of active experts.
+
 `Model::diffusion_logits` returns unshifted vocabulary scores for each position in a nonempty sequence. `Model::diffusion_generate` appends masks to a prompt and returns the generated suffix. It recomputes bidirectional hidden states each round and projects only the pending positions in the active block.
 
 ```rust
@@ -216,6 +218,6 @@ fn complete(model: &Model, prompt: &[usize], mask: usize) -> std::io::Result<Vec
 - Choose one to as many steps as output tokens. The combined length must fit the context. The mask ID must be in the vocabulary and absent from the prompt.
 - Guidance zero uses one forward pass. Positive guidance adds a second pass with the prompt masked. A scale of one doubles the difference between conditional and unconditional logits before adding it back to the unconditional logits.
 - Each position proposes its highest-scoring non-mask token. Positions with the highest softmax confidence are filled first. Ties favor earlier positions and lower token IDs.
-- The GGUF boolean `diffusion.shift_logits` selects previous-row predictions. When absent, Dream uses the preceding row and the LLaDA variants use the current row. Row zero always uses itself.
+- The GGUF boolean `diffusion.shift_logits` selects previous-row predictions. When absent, Dream and RND1 use the preceding row and the LLaDA variants use the current row. Row zero always uses itself.
 
 This CPU implementation requires full rotary dimensions and equal embedding and total query widths. Stochastic sampling, automatic EOS stopping and output adapters remain unsupported. Synthetic tests cover scheduling and indexing. Production checkpoint parity remains unverified.

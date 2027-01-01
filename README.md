@@ -38,7 +38,7 @@ The [tiny model](tests/fixtures/tiny.gguf) has synthetic weights. Its repeatable
 | [Tokenization](crates/llama/src/tokenizer) | **Selected vocabularies** | Encode and decode BPE, SentencePiece, WordPiece, UGM, RWKV and PLaMo 2/3 text. |
 | [Generation](crates/llama/tests/layouts.rs) | **124 decoder layouts** | Compute logits, decode incrementally, reuse cached tokens and replay a branch. |
 | [Embeddings](crates/llama/tests/encoders.rs) | **10 encoder layouts** | Encode complete sequences, pool vectors and compare cosine similarity. |
-| [Diffusion](crates/llama/src/runtime/diffusion.rs) | **3 layouts** | Score all positions or generate a fixed-length continuation with greedy denoising. |
+| [Diffusion](crates/llama/src/runtime/diffusion.rs) | **4 layouts** | Score all positions or generate a fixed-length continuation with greedy denoising. |
 | [Option scoring](crates/llama/src/runtime/decision.rs) | **Decision2** | Score multiple answers to one question in a single sequence. |
 | [Batching](crates/llama/examples/batched.rs) | **CPU** | Process independent prompts together and select outputs by sequence. |
 | [Quantization](crates/ggml-cpu/src/quant) | **37 storage types** | Encode and decode rows and compute scalar dot products. |
@@ -46,7 +46,7 @@ The [tiny model](tests/fixtures/tiny.gguf) has synthetic weights. Its repeatable
 | Image and audio input | **Unavailable** | Multimodal model names below cover selected text paths only. |
 
 > [!NOTE]
-> Vexa is an in-progress Rust port of llama.cpp 1.2.0. Small test models exercise **138 of 188** recognized architecture names. A passing layout test covers a specific configuration. Check your model’s tokenizer, tensor shapes and quantization before relying on its output.
+> Vexa is an in-progress Rust port of llama.cpp 1.2.0. Small test models exercise **139 of 188** recognized architecture names. A passing layout test covers a specific configuration. Check your model’s tokenizer, tensor shapes and quantization before relying on its output.
 
 ## Examples
 
@@ -166,17 +166,18 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 </details>
 
 <details>
-<summary><strong>Diffusion</strong> · 3</summary>
+<summary><strong>Diffusion</strong> · 4</summary>
 
 | Initial | GGUF architecture names |
 | :---: | :--- |
 | **D** | `dream` |
 | **L** | `llada` · `llada-moe` |
+| **R** | `rnd1` |
 
 </details>
 
 <details>
-<summary><strong>Recognized names without an execution graph</strong> · 50</summary>
+<summary><strong>Recognized names without an execution graph</strong> · 49</summary>
 
 | Initial | GGUF architecture names |
 | :---: | :--- |
@@ -192,7 +193,7 @@ Find your file’s `general.architecture` value in the tables below. The [implem
 | **M** | `metis16` · `minimax-01` · `mistral-large4` · `moshi` · `muse-glimmer` · `muse-spark` |
 | **P** | `plamo2` · `plamo3` · `pockettts` |
 | **Q** | `qwen4exp` |
-| **R** | `raon1` · `ricursive` · `rnd1` |
+| **R** | `raon1` · `ricursive` |
 | **S** | `sensenova_u1` |
 | **T** | `t5` · `t5encoder` · `tiny-voca` |
 | **W** | `wavtokenizer-dec` |

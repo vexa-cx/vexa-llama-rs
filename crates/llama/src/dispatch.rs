@@ -156,7 +156,7 @@ pub(crate) fn builder(arch: Arch) -> Result<Builder, Error> {
         Arch::MINIMAX_M2 => Ok(CpuGraph::build),
         Arch::MINIMAX_M3 => Ok(CpuGraph::build),
         Arch::COGVLM => Err(Error::Arch("graph not ported: COGVLM".into())),
-        Arch::RND1 => Err(Error::Arch("graph not ported: RND1".into())),
+        Arch::RND1 => Ok(CpuGraph::build),
         Arch::PANGU_EMBED => Ok(CpuGraph::build),
         Arch::MISTRAL3 => Ok(CpuGraph::build),
         Arch::EAGLE3 => Err(Error::Arch("graph not ported: EAGLE3".into())),
