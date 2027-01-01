@@ -265,7 +265,12 @@ impl CpuGraph {
         {
             return Err(bad("head width"));
         }
-        let mut base = float("rope.freq_base", 10000.)?;
+        // mirrors: src/models/cogvlm.cpp::get_rope_params uses plain RoPE.
+        let mut base = if arch == Arch::COGVLM {
+            10000.
+        } else {
+            float("rope.freq_base", 10000.)?
+        };
         // mirrors: src/models/hunyuan-dense.cpp inherits hunyuan-vl.cpp
         if matches!(
             arch,
@@ -554,6 +559,7 @@ impl CpuGraph {
         }
         // mirrors: src/llama-model.cpp::get_yarn_attn_factor and src/llama-context.cpp
         let yarn = match meta("rope.scaling.type") {
+            _ if arch == Arch::COGVLM => None,
             None | Some(Value::Bytes(b"none")) => None,
             Some(Value::Bytes(b"yarn")) if matches!(arch, Arch::LAGUNA | Arch::MELLUM) => {
                 let orig = int("rope.scaling.original_context_length", 0, context)?;
@@ -1058,6 +1064,26 @@ impl CpuGraph {
                 return Err(bad("GQA"));
             }
             let prefix = format!("blk.{i}");
+            if arch == Arch::COGVLM {
+                let ff = int("feed_forward_length", i, 0)?;
+                if kv != heads
+                    || heads.checked_mul(width) != Some(d)
+                    || rot != width
+                    || ff == 0
+                    || experts != 0
+                {
+                    return Err(bad("CogVLM geometry"));
+                }
+                let fused = d.checked_mul(3).ok_or_else(|| bad("CogVLM QKV width"))?;
+                for (attn, mlp) in [("attn", "ffn"), ("vis_attn", "vis")] {
+                    w.expect(&format!("{prefix}.{attn}_qkv.weight"), &[d, fused])?;
+                    w.expect(&format!("{prefix}.{attn}_output.weight"), &[d, d])?;
+                    for key in ["gate", "up"] {
+                        w.expect(&format!("{prefix}.{mlp}_{key}.weight"), &[d, ff])?;
+                    }
+                    w.expect(&format!("{prefix}.{mlp}_down.weight"), &[ff, d])?;
+                }
+            }
             if arch == Arch::TALKIE {
                 w.expect(&format!("{prefix}.attn_q_norm.weight"), &[1, heads])?;
                 w.expect(&format!("{prefix}.layer_output_scale.weight"), &[1])?;
@@ -1968,7 +1994,7 @@ impl CpuGraph {
         {
             return Ok(());
         }
-        let factors = if self.arch == Arch::LLADA
+        let factors = if matches!(self.arch, Arch::LLADA | Arch::COGVLM)
             || matches!(self.arch, Arch::GEMMA4 | Arch::LFM3) && l.window > 0
         {
             None
@@ -2094,13 +2120,15 @@ impl CpuGraph {
     }
     fn attention(
         &self,
-        l: &Layer,
+        layer: (&Layer, bool),
         x: &[f32],
         cache: &[Entry],
         timeline: (&[usize], usize, Option<usize>),
         shared: Option<&Entry>,
         flash: bool,
     ) -> Result<(Vec<f32>, Entry)> {
+        let (l, vision) = layer;
+        let attn = if vision { "vis_attn" } else { "attn" };
         let p = &l.prefix;
         // mirrors: src/models/deci.cpp
         if l.taps != 0 {
@@ -2121,7 +2149,7 @@ impl CpuGraph {
         if let Some(delta) = &l.delta {
             return delta.step(self, p, x, cache);
         }
-        let proj = |s: &str| self.w.linear(&format!("{p}.attn_{s}"), x, None);
+        let proj = |s: &str| self.w.linear(&format!("{p}.{attn}_{s}"), x, None);
         let nq = l.heads * l.width;
         let nk = l.kv * l.width;
         let nv = l.kv * l.value_width;
@@ -2134,7 +2162,7 @@ impl CpuGraph {
             .ok_or_else(|| bad(p))?;
         let (mut q, mut k, mut v) = if shared.is_some() {
             (proj("q")?, vec![], vec![])
-        } else if self.w.has(&format!("{p}.attn_qkv.weight")) {
+        } else if self.w.has(&format!("{p}.{attn}_qkv.weight")) {
             let mut all = proj("qkv")?;
             if all.len().checked_sub(qdim).and_then(|n| n.checked_sub(nk)) != Some(nv) {
                 return Err(bad("QKV"));
@@ -2427,7 +2455,7 @@ impl CpuGraph {
                 if self.arch == Arch::BITNET {
                     out = self.norm(&format!("{p}.attn_sub_norm"), out)?;
                 }
-                let name = format!("{p}.attn_output");
+                let name = format!("{p}.{attn}_output");
                 let mut y = self.w.linear(&name, &out, None)?;
                 if let Some(slot) = slot {
                     self.w.adapt(&name, &out, slot, &mut y)?;
@@ -2444,10 +2472,21 @@ impl CpuGraph {
     }
     // mirrors: src/llama-graph.cpp::build_moe_ffn
     fn ff(&self, l: &Layer, x: &[f32], residual: &[f32], slot: Option<usize>) -> Result<Vec<f32>> {
+        self.ff_branch(l, x, residual, slot, false)
+    }
+    fn ff_branch(
+        &self,
+        l: &Layer,
+        x: &[f32],
+        residual: &[f32],
+        slot: Option<usize>,
+        vision: bool,
+    ) -> Result<Vec<f32>> {
+        let mlp = if vision { "vis" } else { "ffn" };
         let p = &l.prefix;
         let run = |id: Option<usize>, x: &[f32], suffix: &str| {
             let linear = |s: &str, v: &[f32]| -> Result<Vec<f32>> {
-                let name = format!("{p}.ffn_{s}{suffix}");
+                let name = format!("{p}.{mlp}_{s}{suffix}");
                 let mut y = self.w.linear(&name, v, id)?;
                 if self.arch == Arch::OPENAI_MOE {
                     let expert = id.ok_or_else(|| bad("OpenAI expert index"))?;
@@ -2855,6 +2894,8 @@ impl Session<'_> {
         let mut pending = Vec::new();
         let mut recurrent_rows = vec![];
         let mut selected = Vec::new();
+        // mirrors: src/models/cogvlm.cpp selects visual experts for projected embeddings.
+        let vision = g.arch == Arch::COGVLM && token.is_none();
         for (i, l) in g.layers.iter().enumerate() {
             let cache = &self.cache[l.source.unwrap_or(i)];
             let p = &l.prefix;
@@ -2907,7 +2948,7 @@ impl Session<'_> {
                 mla.step(g, l, &a, cache, pos, &mut selected)?
             } else {
                 g.attention(
-                    l,
+                    (l, vision),
                     query.as_deref().unwrap_or(&a),
                     cache,
                     (&self.positions, pos, slot),
@@ -2999,7 +3040,7 @@ impl Session<'_> {
             for (v, a) in b.iter_mut().zip(&l.ada) {
                 *v *= 1. + a
             }
-            let ff = g.ff(l, &b, arctic.as_deref().unwrap_or(&x), slot)?;
+            let ff = g.ff_branch(l, &b, arctic.as_deref().unwrap_or(&x), slot, vision)?;
             let mut ff = if g.swin {
                 g.norm(&format!("{p}.ffn_norm"), ff)?
             } else if g.arch == Arch::GROK && g.w.has(&format!("{p}.layer_output_norm.weight")) {

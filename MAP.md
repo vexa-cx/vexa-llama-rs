@@ -2046,7 +2046,7 @@
 | `src/models/clip.cpp` | `llama` | todo |
 | `src/models/clover-moe.cpp` | `llama` | partial — grouped_query_forward, clover_schedule |
 | `src/models/codeshell.cpp` | `llama` | partial — grouped_query_forward |
-| `src/models/cogvlm.cpp` | `llama` | todo |
+| `src/models/cogvlm.cpp` | `llama` | partial — grouped_query_forward, cogvlm_visual_experts |
 | `src/models/cohere-asr-v2.cpp` | `llama` | todo |
 | `src/models/cohere2.cpp` | `llama` | partial — grouped_query_forward, cohere_local_and_global |
 | `src/models/cohere2moe.cpp` | `llama` | partial — grouped_query_forward |

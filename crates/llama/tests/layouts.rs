@@ -15,11 +15,13 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
         ("attention.head_count", Value::U32(2)),
         (
             "attention.head_count_kv",
-            Value::U32(if matches!(arch, OLMOE | DEEPSEEK2OCR | MINICPM3 | PLM) {
-                2
-            } else {
-                1
-            }),
+            Value::U32(
+                if matches!(arch, COGVLM | OLMOE | DEEPSEEK2OCR | MINICPM3 | PLM) {
+                    2
+                } else {
+                    1
+                },
+            ),
         ),
         (
             if matches!(
@@ -815,12 +817,19 @@ fn fixture(arch: Arch, layers: u32, extra: Vec<(&str, Value<'_>)>, omit: &str) -
             add("attn_q_norm", &[8]);
             add("attn_k_norm", &[8]);
         }
+        if arch == COGVLM {
+            add("vis_attn_qkv", &[16, 48]);
+            add("vis_attn_output", &[16, 16]);
+            add("vis_up", &[16, 40]);
+            add("vis_gate", &[16, 40]);
+            add("vis_down", &[40, 16]);
+        }
         if arch == MIMO2 {
             add("attn_qkv", &[16, 30]);
             if i % 2 == 0 {
                 add("attn_sinks", &[2]);
             }
-        } else if arch == DEEPSEEK2OCR {
+        } else if matches!(arch, COGVLM | DEEPSEEK2OCR) {
             add("attn_qkv", &[16, 48])
         } else if matches!(arch, INTERNLM2 | GRANITE_SWITCH | OPENELM) {
             add("attn_qkv", &[16, 32])
@@ -1234,6 +1243,7 @@ fn bad_layout_fields() -> Result<()> {
 #[test]
 fn grouped_query_forward() -> Result<()> {
     for arch in [
+        COGVLM,
         HUNYUAN_VL,
         MISTRAL4,
         SPARK2_5,
@@ -3694,5 +3704,63 @@ fn rnd1_unshifted_override() -> Result<()> {
         model.diffusion_generate(&[1, 3], 127, 1, 1, Blocks(1), 0.)?,
         [best]
     );
+    Ok(())
+}
+
+#[test]
+fn cogvlm_visual_experts() -> Result<()> {
+    use vexa_llama_rs::{BatchExt, Context, Input};
+    let mut bytes = vec![];
+    fixture(COGVLM, 4, vec![], "-")?.save(&mut bytes)?;
+    let model = Model::load_from_reader(bytes.as_slice(), Default::default())?;
+    let mut file = gguf::Model::parse(&bytes)?;
+    let row = file
+        .tensors
+        .iter()
+        .find(|t| t.name == "token_embd.weight")
+        .unwrap()
+        .data[..64]
+        .chunks_exact(4)
+        .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
+        .collect();
+    let mut ctx = Context::new(&model, Default::default())?;
+    let mut batch = BatchExt::prompt(&[0], 0);
+    batch.rows[0].input = Input::Embedding(row);
+    ctx.process(&batch)?;
+    let visual = ctx.logits(0).unwrap().to_vec();
+    assert_ne!(visual, model.logits(&[0], false)?);
+    let state = ctx.state_get()?;
+    let next = BatchExt::prompt(&[7], 0);
+    ctx.process(&next)?;
+    let expected = ctx.logits(0).unwrap().to_vec();
+    ctx.state_set(&state)?;
+    ctx.process(&next)?;
+    assert_eq!(ctx.logits(0).unwrap(), expected);
+    // Copy all visual projections to the language branch. Identical
+    // input vectors must now produce the visual logits through token 0.
+    for i in 0..4 {
+        for (text, vis) in [
+            ("attn_qkv", "vis_attn_qkv"),
+            ("attn_output", "vis_attn_output"),
+            ("ffn_up", "vis_up"),
+            ("ffn_gate", "vis_gate"),
+            ("ffn_down", "vis_down"),
+        ] {
+            let data = file
+                .tensors
+                .iter()
+                .find(|t| t.name == format!("blk.{i}.{vis}.weight"))
+                .unwrap()
+                .data;
+            file.tensors
+                .iter_mut()
+                .find(|t| t.name == format!("blk.{i}.{text}.weight"))
+                .unwrap()
+                .data = data;
+        }
+    }
+    let mirrored = Model::load_from_reader(file.encode()?.as_slice(), Default::default())?;
+    assert_eq!(visual, mirrored.logits(&[0], false)?);
+    assert!(reload_fixture(COGVLM, 4, vec![], "blk.1.vis_down.weight").is_err());
     Ok(())
 }

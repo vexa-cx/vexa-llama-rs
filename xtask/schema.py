@@ -141,6 +141,7 @@ for variant in arch:
         'CHATGLM',
         'CLOVER_MOE',
         'CODESHELL',
+        'COGVLM',
         'COHERE2',
         'COHERE2MOE',
         'COMMAND_R',
